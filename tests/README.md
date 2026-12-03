@@ -5,3 +5,4 @@
 - `python3 upgrade_test.py` – Übernahme einer alten Datenbank
 - `python3 push_test.py` – Erinnerungen der App (Erlaubnis, Abo und Server werden nachgebildet)
 - `node ../push-server/test/server_test.mjs` – Push-Server (Verschlüsselung gegen RFC 8291, Planung, Fehlerfälle)
+- `python3 layout_test.py` – Layout bei 300 bis 1280 px Breite (Überlappung, Überstand; iPhone-Datumsfelder nachgebildet)

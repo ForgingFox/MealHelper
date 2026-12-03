@@ -13,7 +13,7 @@ button,.btn{font:inherit;min-height:44px;border-radius:12px;border:1px solid #6F
 .danger{color:#9B1C1C}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chips button{flex:1 0 auto;font-size:14px;padding:8px 10px}
 button[aria-pressed=true]{background:#0F6B5C;border-color:#0F6B5C;color:#fff}
-.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:8px}
 .big{font-size:24px;font-weight:700}
 .meal{display:flex;gap:12px;align-items:center;background:#fff;border-radius:16px;padding:10px;text-decoration:none;color:#14231F}
 .meal .grow{flex:1;min-width:0}
@@ -22,7 +22,7 @@ button[aria-pressed=true]{background:#0F6B5C;border-color:#0F6B5C;color:#fff}
 .filebtn{position:relative}.filebtn input{position:absolute;inset:0;opacity:0}
 video{width:100%;border-radius:16px;background:#000}
 nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);background:#fff;border-top:1px solid #DCE5E2;padding-bottom:env(safe-area-inset-bottom)}
-nav a{min-height:56px;display:flex;align-items:center;justify-content:center;text-decoration:none;color:#4B5D57;font-size:13px}
+nav a{min-height:56px;display:flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;color:#4B5D57;font-size:clamp(10.5px,3.3vw,13px);hyphens:manual;padding:0 2px}
 nav a[aria-current]{color:#0F6B5C;font-weight:700}
 .thumb.bz{display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;background:#E4EEEB;color:#0A4F44}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.three .primary{padding:8px 4px;font-size:15px}
@@ -45,3 +45,7 @@ label.check{flex-direction:row;align-items:center;gap:8px;color:#14231F;font-siz
 .remind{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#FBF0D9;color:#5C3D00;border-radius:12px;padding:12px;text-decoration:none}
 .stat{display:flex;flex-direction:column;background:#F3F5F4;border-radius:12px;padding:8px 10px}.stat strong{font-size:20px}
 .prog .bar{height:8px;background:#E4EEEB;border-radius:4px;overflow:hidden}.prog .bar i{display:block;height:8px;background:#1D9E75}
+/* Datumsfelder haben auf dem iPhone eine feste Mindestbreite: immer eine eigene Zeile */
+input[type=datetime-local],input[type=time]{-webkit-appearance:none;appearance:none;display:block;text-align:left}
+.two>label:has(input[type=datetime-local]),.two>input[type=datetime-local]{grid-column:1/-1}
+.item .row strong,.meal .right strong{white-space:nowrap}
