@@ -5,12 +5,13 @@ from playwright.sync_api import sync_playwright
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); OUT = os.path.join(ROOT, 'tests', 'out'); os.makedirs(OUT, exist_ok=True)
 PORT = 8794; U = f'http://localhost:{PORT}/'
 WIDTHS = [300, 320, 375, 390, 430, 768, 1280]
-IOS_LIKE = 'input[type=datetime-local]{min-width:245px !important} input[type=time]{min-width:110px !important}'
+IOS_LIKE = 'input[type=date]{min-width:140px !important} input[type=datetime-local]{min-width:245px !important} input[type=time]{min-width:110px !important}'
 CHECK = """() => {
   const W = innerWidth, bad = [];
   const name = el => el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '') + (el.dataset && Object.keys(el.dataset)[0] ? `[${Object.keys(el.dataset)[0]}]` : '');
+  const inScroller = el => { for (let p = el.parentElement; p; p = p.parentElement) if (['auto', 'scroll'].includes(getComputedStyle(p).overflowX)) return true; return false; };
   for (const el of document.querySelectorAll('main *, nav *')) {
-    const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue;
+    const r = el.getBoundingClientRect(); if (!r.width || !r.height || inScroller(el)) continue;
     if (r.right > W + 1 || r.left < -1) bad.push('über den Rand: ' + name(el) + ` (${Math.round(r.left)}–${Math.round(r.right)} bei ${W})`);
   }
   for (const el of document.querySelectorAll('main input, main select, main textarea, main button, main img, main svg, main .btn')) {
@@ -49,7 +50,7 @@ try:
         'erfassen': lambda: (pg.goto(U + '#neu'), pg.click('[data-recent]'), pg.click('[data-bolus=given]'), pg.click('details.more summary'), pg.check('#actOn')),
         'detail': lambda: pg.goto(U + '#detail/m1'), 'mahlzeiten': lambda: pg.goto(U + '#mahlzeiten'), 'auswertung': lambda: pg.goto(U + '#auswertung'),
         'lebensmittel': lambda: pg.goto(U + '#lebensmittel'), 'lm': lambda: (pg.goto(U + '#lebensmittel'), pg.click('[data-use]')),
-        'scan': lambda: pg.goto(U + '#scan'), 'daten': lambda: pg.goto(U + '#daten'), 'bz': lambda: pg.goto(U + '#bz/g1'), 'akt': lambda: pg.goto(U + '#akt/a1')}
+        'scan': lambda: pg.goto(U + '#scan'), 'bericht': lambda: pg.goto(U + '#bericht'), 'bericht_voll': lambda: (pg.goto(U + '#bericht'), pg.click('[data-rfull="1"]'), pg.wait_for_selector('text=Alle Mahlzeiten')), 'daten': lambda: pg.goto(U + '#daten'), 'bz': lambda: pg.goto(U + '#bz/g1'), 'akt': lambda: pg.goto(U + '#akt/a1')}
       for n, open_ in screens.items():
         open_(); pg.add_style_tag(content=IOS_LIKE); time.sleep(0.25)
         bad = pg.evaluate(CHECK)

@@ -1,6 +1,7 @@
 import { num, fmt, itemKh, mealKh, ke, dayKey, localInput, fromOFF, evaluate, minutes, gapText, RULES, GROUPS, summarize, actKind, actLevel, quality, streaks, progress, reminders, TARGET } from './logic.js';
 import * as db from './db.js';
 import * as push from './push.js';
+import { buildReport, mealsCsv, valuesCsv, TIR } from './report.js';
 import { series, deltaSeries, medianCurve, deltaChip, sparkline, mealCurve, overlay } from './charts.js';
 
 const view = document.getElementById('view');
@@ -152,6 +153,7 @@ async function auswertung() {
       <div class="row"><span>${sum[k].n} Mahlzeiten (${sum[k].final} endgültig)</span><span class="big">${sign(sum[k].mean)}</span></div>
       ${sum[k].items.sort((a, b) => b.m.time.localeCompare(a.m.time)).map(r => `<a class="row" href="#detail/${esc(r.m.id)}" style="text-decoration:none;color:inherit"><span>${esc(new Date(r.m.time).toLocaleDateString('de-DE'))} · ${esc(title(r.m))}${r.ev.weight < 1 ? ' (geschätzt)' : ''}</span><span>${sign(r.ev.delta)}</span></a>`).join('')}</div>`).join('')}
     <div class="card"><strong>Nicht auswertbar: ${res.filter(r => !r.ev.ok).length}</strong><div class="muted">Häufigste Gründe: ${esc(Object.entries(res.filter(r => !r.ev.ok).flatMap(r => r.ev.reasons.map(reasonKind)).reduce((o, x) => (o[x] = (o[x] || 0) + 1, o), {})).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([x, n]) => `${x} (${n})`).join(', ') || '–')}</div></div>
+    <a class="btn" href="#bericht">Bericht erstellen</a>
     <p class="muted">Nur ein Hinweis zur Besprechung mit dem Diabetesteam, keine Therapieempfehlung.</p>`;
   on('[data-ftype]', 'click', (e, el) => { filt.type = el.dataset.ftype; auswertung(); });
   on('#fq', 'change', e => { filt.q = e.target.value; auswertung(); });
@@ -393,7 +395,8 @@ async function daten() {
   const meals = await db.all('meals'), foods = await db.all('foods'), glucose = await db.all('glucose'), activity = await db.all('activity');
   view.innerHTML = `<h1>Daten</h1><div class="card"><div>${meals.length} Mahlzeiten · ${foods.length} Lebensmittel · ${glucose.length} Zuckerwerte · ${activity.length} Aktivitäten</div><div class="muted">Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.</div></div>
     <div class="card"><strong>Erinnerungen aufs iPhone</strong><div id="pushState" class="muted">Wird geprüft …</div><div id="pushBtns"></div></div>
-    <button class="primary" id="export">Sicherung herunterladen</button>
+    <a class="btn primary" href="#bericht">Berichte (PDF und CSV)</a>
+    <button id="export">Sicherung herunterladen</button>
     <div class="btn filebtn">Sicherung einlesen<input type="file" id="import" accept=".json,application/json" aria-label="Sicherung einlesen"></div>
     <div id="msg" role="status"></div><p class="muted">Produktdaten: Open Food Facts (ODbL). Diese App dokumentiert nur und berechnet keine Insulindosis.</p>`;
   pushCard();
@@ -437,6 +440,84 @@ async function pushCard() {
   }
 }
 
+// ---------- Berichte ----------
+const rOpt = { from: '', to: '', full: false, photos: false };
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+let rRun = 0;
+async function bericht() {
+  if (!rOpt.to) { const t = new Date(); rOpt.to = dayKey(t); t.setDate(t.getDate() - 13); rOpt.from = dayKey(t); }
+  const run = ++rRun;
+  const all = await loadAll();
+  if (run !== rRun || !location.hash.startsWith('#bericht')) return; // inzwischen neu angefordert
+  const R = buildReport(all, rOpt.from, rOpt.to);
+  const de = k => k.split('-').reverse().join('.');
+  const n = v => v === null || v === undefined ? '–' : fmt(v);
+  const pct = v => v === null ? '–' : `${Math.round(v)} %`;
+  const sign = v => v === null || v === undefined ? '–' : `${v > 0 ? '+' : ''}${fmt(v)}`;
+  const S = R.summary, B = R.bolus;
+  const curves = rs => rs.map(r => deltaSeries(r.m, all.glucose, r.ev.start)).filter(c => c.length > 1);
+  const factorCard = f => {
+    const g = [{ curves: curves(f.rows), color: '#257de0', dash: '' }, { curves: curves(f.lateRows), color: '#f47230', dash: '7 4' }].map(x => ({ ...x, median: medianCurve(x.curves) }));
+    return `<section class="card rsec factor"><h3>${f.type}</h3>
+      <table class="kv"><tr><th>Auswertbare Mahlzeiten (Bolus vor/zum Essen)</th><td>${f.n}${f.estimated ? ` (davon ${f.estimated} geschätzt)` : ''}</td></tr>
+      <tr><th>Mittlere Differenz nach 2–4 h</th><td><strong>${sign(f.delta)} mg/dl</strong></td></tr>
+      <tr><th>Hinweis</th><td>${esc(f.tendency)}</td></tr>
+      ${f.ieN ? `<tr><th>Gegebenes Insulin je KE (Mittel aus ${f.ieN})</th><td>${n(f.ieProKe)} IE</td></tr>` : ''}
+      ${f.lateN ? `<tr><th>Zum Vergleich: Bolus nach dem Essen</th><td>${f.lateN} Mahlzeiten, ${sign(f.lateDelta)} mg/dl</td></tr>` : ''}</table>
+      ${g.some(x => x.curves.length) ? `<div class="fchart">${overlay(g)}</div>` : ''}</section>`;
+  };
+  const photo = m => rOpt.photos && safePhoto(m.photo) ? `<img src="${safePhoto(m.photo)}" alt="" class="rthumb">` : '';
+  view.innerHTML = `<div class="noprint stack">
+      <a href="#daten">‹ Zurück</a><h1>Bericht</h1>
+      <div class="two"><label>Von<input type="date" id="rFrom" value="${esc(rOpt.from)}"></label><label>Bis<input type="date" id="rTo" value="${esc(rOpt.to)}"></label></div>
+      <div class="seg"><button type="button" data-rfull="0" aria-pressed="${!rOpt.full}">Kurz (Diabetesteam)</button><button type="button" data-rfull="1" aria-pressed="${rOpt.full}">Ausführlich</button></div>
+      ${rOpt.full ? `<label class="check"><input type="checkbox" id="rPhotos" ${rOpt.photos ? 'checked' : ''}> Fotos in der Mahlzeitenliste</label>` : ''}
+      <div class="error" id="rErr" role="alert"></div>
+      <button class="primary" id="rPrint">Als PDF sichern oder drucken</button>
+      <div class="two"><button id="rCsvMeals">Mahlzeiten als CSV</button><button id="rCsvValues">Zucker und Aktivitäten als CSV</button></div>
+      <p class="muted">PDF: im Druckmenü auf das Teilen-Symbol tippen, dann „In Dateien sichern“ oder direkt versenden.</p>
+    </div>
+    <article class="report">
+      <header class="rhead"><h1>MealHelper · ${rOpt.full ? 'Ausführlicher Bericht' : 'Bericht'}</h1>
+        <div>${de(R.from)} bis ${de(R.to)} · erstellt am ${new Date().toLocaleDateString('de-DE')} · Zucker in mg/dl, 1 KE = 10 g KH</div>
+        <div class="muted">Selbst erfasste Daten. Hinweise zur Besprechung mit dem Diabetesteam, keine Therapieempfehlung.</div></header>
+      ${S.meals ? '' : '<p>Im gewählten Zeitraum sind keine Mahlzeiten erfasst.</p>'}
+      <section class="card rsec"><h2>Zusammenfassung</h2>
+        <div class="kpis"><div><span>${S.meals}</span>Mahlzeiten an ${S.days} Tagen</div><div><span>${n(S.khPerDay)} g</span>KH je Tag (${n(S.khPerDay === null ? null : S.khPerDay / 10)} KE)</div><div><span>${S.evaluable}</span>auswertbar für den KE-Faktor</div></div>
+        ${S.byType.length ? `<table class="grid"><tr><th>Tageszeit</th><th>Mahlzeiten</th><th>KH im Mittel</th></tr>${S.byType.map(x => `<tr><td>${x.type}</td><td>${x.n}</td><td>${n(x.kh)} g (${n(x.kh / 10)} KE)</td></tr>`).join('')}</table>` : ''}
+        <h3>Zuckerwerte</h3>
+        ${S.glu.n ? `<table class="kv"><tr><th>Anzahl Werte</th><td>${S.glu.n}${S.glu.sensor ? ` (davon ${S.glu.sensor} aus Sensor-Export)` : ' (einzeln erfasst, kein durchgehender Verlauf)'}</td></tr>
+          <tr><th>Mittelwert</th><td>${Math.round(S.glu.mean)} mg/dl${S.glu.sd !== null ? ` (Streuung ± ${Math.round(S.glu.sd)})` : ''}</td></tr>
+          <tr><th>Unter ${TIR.low} · ${TIR.low}–${TIR.high} · über ${TIR.high}</th><td>${pct(S.glu.low)} · ${pct(S.glu.inRange)} · ${pct(S.glu.high)}</td></tr></table>` : '<p class="muted">Keine Zuckerwerte im Zeitraum.</p>'}
+        ${Object.keys(S.acts).length ? `<h3>Aktivitäten</h3><table class="grid"><tr><th>Art</th><th>Anzahl</th><th>Stunden</th></tr>${Object.entries(S.acts).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.n}</td><td>${n(v.hours)}</td></tr>`).join('')}</table>` : ''}
+      </section>
+      <section class="card rsec"><h2>Bolus-Zeitpunkt</h2>
+        <table class="kv"><tr><th>Pünktlich (${RULES.bolusBefore} min vor bis ${RULES.bolusAfter} min nach Essbeginn)</th><td>${pct(B.punctual)}</td></tr>
+        <tr><th>Später als ${RULES.bolusAfter} min nach Essbeginn</th><td>${pct(B.late)}</td></tr>
+        <tr><th>Früher als ${RULES.bolusBefore} min vorher</th><td>${pct(B.early)}</td></tr>
+        <tr><th>Nicht erfasst</th><td>${pct(B.missing)}</td></tr>
+        <tr><th>Mittlerer Abstand</th><td>${B.meanGap === null ? '–' : esc(gapText(Math.round(B.meanGap)))}</td></tr>
+        ${B.groups.map(x => `<tr><th>Differenz nach 2–4 h: ${x.label}</th><td>${x.n ? `${sign(x.delta)} mg/dl (${x.n} Mahlzeiten)` : '–'}</td></tr>`).join('')}</table></section>
+      <div class="rfactor"><h2 class="rh2">KE-Faktor nach Tageszeit</h2>
+      <p class="muted">Differenz = letzter Wert 2–4 h nach dem Essen minus Startwert. Ziel: höchstens ±20 mg/dl. Darüber: Faktor eher zu schwach, darunter: eher zu stark. Geschätzte KH zählen halb. Linien im Diagramm: blau = Bolus vor/zum Essen, orange gestrichelt = Bolus danach.</p>
+      ${R.factor.map(factorCard).join('')}</div>
+      ${rOpt.full ? `<section class="rsec rlist"><h2>Alle Mahlzeiten</h2><table class="grid small"><tr>${rOpt.photos ? '<th></th>' : ''}<th>Datum</th><th>Mahlzeit</th><th>KH</th><th>Bolus</th><th>Start</th><th>2–4 h</th><th>Diff.</th><th>Auswertbar</th></tr>
+        ${R.rows.map(({ m, kh, ev }) => `<tr>${rOpt.photos ? `<td>${photo(m)}</td>` : ''}<td>${esc(m.time.slice(8, 10) + '.' + m.time.slice(5, 7) + '. ' + m.time.slice(11, 16))}</td><td>${esc(title(m))}<br><span class="muted">${esc(m.type)} · ${esc(m.certainty)}</span></td><td>${fmt(kh)} g</td><td>${ev.gap === null ? (m.bolusPending ? 'offen' : '–') : (ev.gap > 0 ? '+' : '') + ev.gap + ' min'}${num(m.bolusUnits) !== null ? `<br>${fmt(num(m.bolusUnits))} IE` : ''}</td><td>${ev.start ?? '–'}</td><td>${ev.after.length ? ev.after.at(-1).value : '–'}</td><td>${sign(ev.delta)}</td><td>${ev.ok ? 'ja' + (ev.group === 'nach' ? ' (Bolus danach)' : '') : esc(ev.reasons.join(', '))}</td></tr>`).join('')}</table></section>` : ''}
+    </article>`;
+  const reload = () => { const f = $('#rFrom').value, t = $('#rTo').value; if (!f || !t || f > t) return $('#rErr').textContent = 'Bitte einen gültigen Zeitraum wählen (Von vor Bis).'; rOpt.from = f; rOpt.to = t; bericht(); };
+  on('#rFrom', 'change', reload); on('#rTo', 'change', reload);
+  on('[data-rfull]', 'click', (e, el) => { rOpt.full = el.dataset.rfull === '1'; bericht(); });
+  on('#rPhotos', 'change', e => { rOpt.photos = e.target.checked; bericht(); });
+  on('#rPrint', 'click', () => window.print());
+  const fname = k => `mealhelper-${k}-${R.from}-bis-${R.to}.csv`;
+  on('#rCsvMeals', 'click', () => download(fname('mahlzeiten'), mealsCsv(R), 'text/csv;charset=utf-8'));
+  on('#rCsvValues', 'click', () => download(fname('werte'), valuesCsv(R), 'text/csv;charset=utf-8'));
+}
+
 // Fotos verkleinern, damit der Speicher reicht
 async function shrink(file) {
   const url = URL.createObjectURL(file);
@@ -449,13 +530,13 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-const routes = { neu, heute, bz, akt, auswertung, mahlzeiten, detail, erfassen, lebensmittel, lm, scan, daten };
+const routes = { bericht, neu, heute, bz, akt, auswertung, mahlzeiten, detail, erfassen, lebensmittel, lm, scan, daten };
 function render() {
   stopScan?.(); stopScan = null;
   const [name, arg] = location.hash.slice(1).split('/');
   const route = routes[name] ? name : 'heute';
   if (['heute', 'mahlzeiten', 'daten', 'bz', 'akt', 'neu'].includes(route)) pickForMeal = false;
-  document.querySelectorAll('#nav a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + (['bz', 'akt'].includes(route) ? 'heute' : route === 'auswertung' ? 'mahlzeiten' : route)));
+  document.querySelectorAll('#nav a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + (['bz', 'akt'].includes(route) ? 'heute' : route === 'auswertung' ? 'mahlzeiten' : route === 'bericht' ? 'daten' : route)));
   scrollTo(0, 0);
   routes[route](arg);
 }

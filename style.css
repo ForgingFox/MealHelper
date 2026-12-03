@@ -49,3 +49,23 @@ label.check{flex-direction:row;align-items:center;gap:8px;color:#14231F;font-siz
 input[type=datetime-local],input[type=time]{-webkit-appearance:none;appearance:none;display:block;text-align:left}
 .two>label:has(input[type=datetime-local]),.two>input[type=datetime-local]{grid-column:1/-1}
 .item .row strong,.meal .right strong{white-space:nowrap}
+/* Bericht */
+.stack{display:flex;flex-direction:column;gap:12px}
+.report{display:flex;flex-direction:column;gap:12px}
+.rhead h1{font-size:22px}.rh2{margin:8px 0 0;font-size:19px}.rsec h2{margin:0;font-size:18px}.rsec h3{margin:4px 0 0;font-size:16px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:8px}.kpis div{background:#F3F5F4;border-radius:12px;padding:8px 10px;font-size:13px;color:#4B5D57}.kpis span{display:block;font-size:22px;font-weight:700;color:#14231F}
+table.kv,table.grid{width:100%;border-collapse:collapse;font-size:14px}table.kv th{text-align:left;font-weight:400;color:#4B5D57;padding:4px 8px 4px 0;vertical-align:top}table.kv td{text-align:right;padding:4px 0;vertical-align:top}
+table.grid th,table.grid td{text-align:left;padding:5px 6px;border-bottom:1px solid #DCE5E2;vertical-align:top}table.grid th{color:#4B5D57;font-weight:600;font-size:12px}
+.rlist{overflow-x:auto;background:#fff;border-radius:16px;padding:12px}table.small{font-size:12px}.rthumb{width:44px;height:44px;object-fit:cover;border-radius:6px}
+@media print{
+  @page{size:A4;margin:14mm}
+  body{background:#fff}nav,.noprint{display:none!important}
+  main{max-width:none;padding:0;gap:0}
+  .report{gap:10px}.card,.rlist{border:1px solid #C9D3D0;border-radius:8px;padding:10px;break-inside:avoid}
+  .rlist{overflow:visible;break-inside:auto}table.grid tr{break-inside:avoid}
+  .rfactor{break-before:page;display:flex;flex-direction:column;gap:8px}
+  .factor{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:4px 14px;align-items:center}
+  .factor h3{grid-column:1/-1;margin:0}.factor table.kv{font-size:12px}
+  .fchart svg{max-height:58mm;width:100%}
+  .rlist{break-before:page}
+}
