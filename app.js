@@ -26,6 +26,11 @@ function newMeal(base) {
   if (base) Object.assign(m, { name: base.name, items: structuredClone(base.items), extraKh: base.extraKh, fatProtein: base.fatProtein });
   return m;
 }
+const ENTRY = { meal: 'Mahlzeit', bz: 'Zucker', act: 'Aktivität' };
+function newEntry(base) {
+  const m = newMeal(base);
+  return Object.assign(m, { kinds: { meal: true, bz: !base, act: false }, bzIn: { value: '', source: 'Sensor' }, actIn: { kind: 'Sport', intensity: 'mittel', end: localInput(new Date(Date.now() + 3600000)) } });
+}
 const title = m => m.name || m.items.map(i => i.name).join(', ') || m.type;
 const mealRow = m => `<a class="meal" href="#detail/${esc(m.id)}">
   ${safePhoto(m.photo) ? `<img class="thumb" src="${safePhoto(m.photo)}" alt="">` : '<span class="thumb"></span>'}
@@ -47,12 +52,9 @@ async function heute() {
   const line = [...meals.map(m => ({ t: m.time, html: mealRow(m) })), ...bz.map(g => ({ t: g.time, html: bzRow(g) })), ...acts.map(a => ({ t: a.start, html: actRow(a) }))].sort((a, b) => a.t.localeCompare(b.t));
   view.innerHTML = `<div class="muted">${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>Heute</h1>
     <div class="card"><div class="row"><div><div class="big" id="daykh">${fmt(kh)} g</div><div class="muted">Kohlenhydrate</div></div><div><div class="big">${fmt(ke(kh))}</div><div class="muted">KE</div></div><div><div class="big">${meals.length}</div><div class="muted">Mahlzeiten</div></div></div></div>
-    ${line.map(x => x.html).join('') || '<p class="muted">Noch nichts erfasst.</p>'}
-    <div class="three"><button class="primary" id="add">+ Mahlzeit</button><button class="primary" id="addbz">+ Zucker</button><button class="primary" id="addakt">+ Aktivität</button></div>
+    ${line.map(x => x.html).join('') || '<p class="muted">Noch nichts erfasst. Neuer Eintrag über das Plus unten.</p>'}
     ${draft ? '<a class="btn" href="#erfassen">Offenen Entwurf fortsetzen</a>' : ''}`;
-  on('#add', 'click', () => { draft = newMeal(); go('#erfassen'); });
-  on('#addbz', 'click', () => go('#bz'));
-  on('#addakt', 'click', () => go('#akt'));
+
 }
 
 const hm = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -152,17 +154,25 @@ async function detail(id) {
     m.followUps.push({ kind: $('#fuKind').value, amount, time: $('#fuTime').value }); await db.put('meals', m); detail(id);
   });
   on('[data-fudel]', 'click', async (e, el) => { m.followUps.splice(el.dataset.fudel, 1); await db.put('meals', m); detail(id); });
-  on('#again', 'click', () => { draft = newMeal(m); go('#erfassen'); });
-  on('#edit', 'click', () => { draft = structuredClone(m); go('#erfassen'); });
+  on('#again', 'click', () => { draft = newEntry(m); go('#erfassen'); });
+  on('#edit', 'click', () => { draft = Object.assign(structuredClone(m), { kinds: { meal: true }, editing: true }); go('#erfassen'); });
   on('#del', 'click', async () => { if (confirm('Diese Mahlzeit löschen?')) { await db.del('meals', id); go('#heute'); } });
 }
 
 function erfassen() {
-  draft ||= newMeal();
+  draft ||= newEntry();
   const d = draft;
-  d.followUps ||= []; d.bolusTime ??= ''; d.bolusUnits ??= '';
-  view.innerHTML = `<div class="row"><button id="cancel">Abbrechen</button><strong>Mahlzeit</strong><span></span></div>
-    ${d.photo ? `<img class="photo" src="${safePhoto(d.photo)}" alt="Foto der Mahlzeit">` : ''}
+  d.followUps ||= []; d.bolusTime ??= ''; d.bolusUnits ??= ''; d.kinds ||= { meal: true };
+  const K = d.kinds;
+  const entryChips = `<div class="chips">${Object.entries(ENTRY).map(([k, l]) => `<button type="button" data-entry="${k}" aria-pressed="${!!K[k]}">${l}</button>`).join('')}</div>`;
+  const bzSec = K.bz ? `<div class="card"><strong>Zucker</strong><div class="two"><label>Wert (mg/dl)<input inputmode="numeric" id="bzValue" value="${esc(d.bzIn.value)}"></label><div>${chips('bzsrc', BZ_SOURCES, d.bzIn.source)}</div></div></div>` : '';
+  const actSec = K.act ? `<div class="card"><strong>Aktivität</strong>${chips('akind', ACT_KINDS, d.actIn.kind)}<div class="muted">Intensität</div>${chips('alevel', INTENS, d.actIn.intensity)}
+      <label>Ende<input type="datetime-local" id="actEnd" value="${esc(d.actIn.end)}"></label></div>` : '';
+  view.innerHTML = `<div class="row"><button id="cancel">Abbrechen</button><strong>${d.editing ? 'Mahlzeit bearbeiten' : 'Neuer Eintrag'}</strong><span></span></div>
+    ${d.editing ? '' : entryChips}
+    <label>${K.meal ? 'Essbeginn' : 'Zeitpunkt'}<input type="datetime-local" id="time" value="${esc(d.time)}"></label>
+    ${bzSec}${actSec}
+    ${K.meal ? `<h2>Mahlzeit</h2>${d.photo ? `<img class="photo" src="${safePhoto(d.photo)}" alt="Foto der Mahlzeit">` : ''}
     <div class="btn filebtn">${d.photo ? 'Foto ersetzen' : 'Foto aufnehmen'}<input type="file" accept="image/*" id="photo" aria-label="Foto der Mahlzeit"></div>
     ${chips('type', TYPES, d.type)}
     <div class="card">${d.items.map((i, n) => `<div class="card" style="padding:0">
@@ -176,17 +186,22 @@ function erfassen() {
       ${chips('certainty', SOURCES, d.certainty)}</div>
     <label>Bezeichnung<input id="name" value="${esc(d.name)}"></label>
     <div class="muted">Fett und Eiweiß</div>${chips('fatProtein', FATS, d.fatProtein)}
-    <div class="two"><label>Essbeginn<input type="datetime-local" id="time" value="${esc(d.time)}"></label><label>Zucker vorher (mg/dl)<input inputmode="numeric" id="glucose" value="${esc(d.glucose)}" placeholder="optional"></label></div>
+    ${d.glucose ? `<label>Zucker vorher (mg/dl)<input inputmode="numeric" id="glucose" value="${esc(d.glucose)}"></label>` : ''}
     <div class="card"><strong>Insulin</strong>
       <div class="two"><label>Bolus um<input type="datetime-local" id="bolusTime" value="${esc(d.bolusTime)}"></label><label>Bolus (IE)<input inputmode="decimal" id="bolusUnits" value="${esc(d.bolusUnits)}" placeholder="optional"></label></div>
       <div class="two"><button type="button" id="bolusNow">Bolus jetzt</button><button type="button" id="bolusMeal">Zum Essbeginn</button></div>
       <div class="muted" id="gap"></div></div>
     ${chips('context', CONTEXT, d.context)}
-    <label>Notiz<textarea id="note" rows="2">${esc(d.note)}</textarea></label>
+    <label>Notiz<textarea id="note" rows="2">${esc(d.note)}</textarea></label>` : ''}
     <div class="error" id="err" role="alert"></div><button class="primary" id="save">Speichern</button>`;
-  const sum = () => { const kh = mealKh(d); $('#sum').textContent = `${fmt(kh)} g · ${fmt(ke(kh))} KE`; $('#gap').textContent = d.bolusTime && d.time ? gapText(minutes(d.time, d.bolusTime)) : ''; };
+  const sum = () => { if (!K.meal) return; const kh = mealKh(d); $('#sum').textContent = `${fmt(kh)} g · ${fmt(ke(kh))} KE`; $('#gap').textContent = d.bolusTime && d.time ? gapText(minutes(d.time, d.bolusTime)) : ''; };
   sum();
   on('#cancel', 'click', () => { draft = null; go('#heute'); });
+  on('[data-entry]', 'click', (e, el) => { K[el.dataset.entry] = !K[el.dataset.entry]; erfassen(); });
+  on('#bzValue', 'input', e => { d.bzIn.value = e.target.value; });
+  on('#actEnd', 'input', e => { d.actIn.end = e.target.value; });
+  for (const [g, k, o] of [['bzsrc', 'source', 'bzIn'], ['akind', 'kind', 'actIn'], ['alevel', 'intensity', 'actIn']])
+    on(`[data-${g}]`, 'click', (e, el) => { d[o][k] = el.getAttribute(`data-${g}`); view.querySelectorAll(`[data-${g}]`).forEach(b => b.setAttribute('aria-pressed', b === el)); });
   on('#photo', 'change', async (e) => { const f = e.target.files[0]; if (!f) return; try { d.photo = await shrink(f); erfassen(); } catch { $('#err').textContent = 'Das Foto konnte nicht gelesen werden.'; } });
   for (const [g, key] of [['type', 'type'], ['certainty', 'certainty'], ['fatprotein', 'fatProtein']])
     on(`[data-${g}]`, 'click', (e, el) => { const v = el.getAttribute(`data-${g}`); d[key] = key === 'fatProtein' && d[key] === v ? '' : v; erfassen(); });
@@ -200,13 +215,25 @@ function erfassen() {
   on('#pick', 'click', () => { pickForMeal = true; go('#lebensmittel'); });
   on('#save', 'click', async () => {
     const err = t => { $('#err').textContent = t; };
+    if (!K.meal && !K.bz && !K.act) return err('Bitte Mahlzeit, Zucker oder Aktivität auswählen.');
+    if (!d.time) return err('Bitte einen Zeitpunkt angeben.');
+    const bzv = num(d.bzIn?.value);
+    if (K.bz && (bzv === null || !Number.isInteger(bzv) || bzv < 20 || bzv > 600)) return err('Zucker: bitte einen ganzen Wert zwischen 20 und 600 mg/dl eingeben.');
+    if (K.act && (!d.actIn.end || d.actIn.end <= d.time)) return err('Aktivität: das Ende muss nach dem Zeitpunkt liegen.');
+    if (K.meal) {
     if (d.items.some(i => num(i.raw ?? i.amount) === null || i.amount <= 0)) return err('Bitte bei jedem Lebensmittel eine Menge größer 0 angeben.');
     if (d.extraKh.trim() && num(d.extraKh) === null) return err('Zusätzliche KH: bitte eine Zahl eingeben.');
     if (!d.items.length && !d.extraKh.trim() && !d.photo) return err('Bitte mindestens ein Foto, ein Lebensmittel oder KH angeben.');
     if (!d.time) return err('Bitte den Essbeginn angeben.');
     if (d.bolusUnits.trim() && num(d.bolusUnits) === null) return err('Bolus: bitte eine Zahl in IE eingeben.');
+    }
     d.items.forEach(i => delete i.raw);
-    try { await db.put('meals', d); } catch { return err('Speichern fehlgeschlagen. Ist der Speicher voll?'); }
+    const { kinds, bzIn, actIn, editing, ...meal } = d;
+    try {
+      if (K.meal) await db.put('meals', meal);
+      if (K.bz) await db.put('glucose', { id: uid(), value: bzv, time: d.time, source: bzIn.source, note: '' });
+      if (K.act) await db.put('activity', { id: uid(), kind: actIn.kind, intensity: actIn.intensity, start: d.time, end: actIn.end, note: '' });
+    } catch { return err('Speichern fehlgeschlagen. Ist der Speicher voll?'); }
     draft = null; navigator.storage?.persist?.(); go('#heute');
   });
 }
@@ -350,7 +377,8 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-const routes = { heute, bz, akt, auswertung, mahlzeiten, detail, erfassen, lebensmittel, lm, scan, daten };
+function neu() { draft = newEntry(); location.replace('#erfassen'); }
+const routes = { neu, heute, bz, akt, auswertung, mahlzeiten, detail, erfassen, lebensmittel, lm, scan, daten };
 function render() {
   stopScan?.(); stopScan = null;
   const [name, arg] = location.hash.slice(1).split('/');
