@@ -25,6 +25,17 @@ jobs:
           node-version: 22
       - name: Tests
         run: node push-server/test/server_test.mjs
+      - name: Cloudflare-Zugang prüfen
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          api() { curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4$1"; }
+          echo "Konto-ID: ${#CLOUDFLARE_ACCOUNT_ID} Zeichen"
+          echo "Token (Konto):";   api "/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | jq -c '{success, status: .result.status, errors: [.errors[]?.message]}'
+          echo "Token (Benutzer):"; api "/user/tokens/verify" | jq -c '{success, status: .result.status, errors: [.errors[]?.message]}'
+          echo "Konten, die der Token sieht:"; api "/accounts" | jq -c '{success, accounts: [.result[]? | {name, passt: (.id == env.CLOUDFLARE_ACCOUNT_ID)}], errors: [.errors[]?.message]}'
+          echo "workers.dev-Subdomain:"; api "/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -c '{success, subdomain: .result.subdomain, errors: [.errors[]? | "\(.code) \(.message)"]}'
       - name: Zu Cloudflare hochladen
         id: deploy
         working-directory: push-server
