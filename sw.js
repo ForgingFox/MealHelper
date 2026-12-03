@@ -1,5 +1,5 @@
 // Netz zuerst (Updates kommen sofort an), ohne Netz aus dem Zwischenspeicher.
-const CACHE = 'mahlzeiten-v1';
+const CACHE = 'mahlzeiten-v4';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'logic.js', 'db.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));

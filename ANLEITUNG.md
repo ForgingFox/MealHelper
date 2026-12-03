@@ -1,4 +1,4 @@
-# Mahlzeiten-Tagebuch (Testversion 1)
+# Mahlzeiten-Tagebuch (Testversion 4)
 
 ## Online stellen (einmalig), z. B. mit GitHub Pages
 1. Auf github.com ein Konto und ein neues, öffentliches Repository anlegen.
@@ -14,7 +14,7 @@
 3. Erst dann Daten erfassen, und immer über das neue Symbol starten.
 
 ## Update
-Die geänderten Dateien erneut hochladen. App mit Internetverbindung schließen und neu öffnen.
+Vorher im Reiter "Daten" eine Sicherung herunterladen. Dann die geänderten Dateien erneut hochladen. App mit Internetverbindung schließen und neu öffnen.
 
 ## Sichern
 Reiter "Daten" > "Sicherung herunterladen", regelmäßig und vor jedem Update.

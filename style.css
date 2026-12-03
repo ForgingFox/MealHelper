@@ -24,3 +24,5 @@ video{width:100%;border-radius:16px;background:#000}
 nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid #DCE5E2;padding-bottom:env(safe-area-inset-bottom)}
 nav a{min-height:56px;display:flex;align-items:center;justify-content:center;text-decoration:none;color:#4B5D57;font-size:13px}
 nav a[aria-current]{color:#0F6B5C;font-weight:700}
+.thumb.bz{display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;background:#E4EEEB;color:#0A4F44}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.three .primary{padding:8px 4px;font-size:15px}
