@@ -1,4 +1,4 @@
-import { num, fmt, itemKh, mealKh, ke, dayKey, localInput, fromOFF } from './logic.js';
+import { num, fmt, itemKh, mealKh, ke, dayKey, localInput, fromOFF, evaluate, minutes, gapText, RULES, GROUPS, summarize, actKind, actLevel } from './logic.js';
 import * as db from './db.js';
 
 const view = document.getElementById('view');
@@ -22,7 +22,7 @@ const CONTEXT = ['Sport', 'Krankheit', 'Stress', 'Alkohol', 'Zyklus'];
 function newMeal(base) {
   const now = new Date(), h = now.getHours();
   const type = h < 11 ? 'Frühstück' : h < 15 ? 'Mittag' : h >= 17 && h < 22 ? 'Abend' : 'Snack';
-  const m = { id: uid(), name: '', type, time: localInput(now), items: [], extraKh: '', certainty: 'geschätzt', fatProtein: '', glucose: '', context: [], note: '', photo: '' };
+  const m = { id: uid(), name: '', type, time: localInput(now), items: [], extraKh: '', certainty: 'geschätzt', fatProtein: '', glucose: '', context: [], note: '', photo: '', bolusTime: '', bolusUnits: '', followUps: [] };
   if (base) Object.assign(m, { name: base.name, items: structuredClone(base.items), extraKh: base.extraKh, fatProtein: base.fatProtein });
   return m;
 }
@@ -35,36 +35,123 @@ const sortedMeals = async () => (await db.all('meals')).sort((a, b) => b.time.lo
 const chips = (group, list, sel) => `<div class="chips">${list.map(v => `<button type="button" data-${group}="${v}" aria-pressed="${Array.isArray(sel) ? sel.includes(v) : sel === v}">${v}</button>`).join('')}</div>`;
 
 // ---------- Ansichten ----------
+const bzRow = g => `<a class="meal" href="#bz/${esc(g.id)}"><span class="thumb bz">${esc(g.value)}</span>
+  <span class="grow"><strong>Zucker ${esc(g.value)} mg/dl</strong><br><span class="muted">${esc(new Date(g.time).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }))} · ${esc(g.source)}${g.note ? ' · ' + esc(g.note) : ''}</span></span></a>`;
+
 async function heute() {
   const today = dayKey(new Date());
-  const meals = (await sortedMeals()).filter(m => m.time.startsWith(today)).reverse();
+  const meals = (await sortedMeals()).filter(m => m.time.startsWith(today));
+  const bz = (await db.all('glucose')).filter(g => g.time.startsWith(today));
+  const acts = (await db.all('activity')).filter(a => a.start.startsWith(today));
   const kh = meals.reduce((s, m) => s + mealKh(m), 0);
+  const line = [...meals.map(m => ({ t: m.time, html: mealRow(m) })), ...bz.map(g => ({ t: g.time, html: bzRow(g) })), ...acts.map(a => ({ t: a.start, html: actRow(a) }))].sort((a, b) => a.t.localeCompare(b.t));
   view.innerHTML = `<div class="muted">${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>Heute</h1>
     <div class="card"><div class="row"><div><div class="big" id="daykh">${fmt(kh)} g</div><div class="muted">Kohlenhydrate</div></div><div><div class="big">${fmt(ke(kh))}</div><div class="muted">KE</div></div><div><div class="big">${meals.length}</div><div class="muted">Mahlzeiten</div></div></div></div>
-    ${meals.map(mealRow).join('') || '<p class="muted">Noch keine Mahlzeit erfasst.</p>'}
-    <button class="primary" id="add">+ Mahlzeit erfassen</button>
+    ${line.map(x => x.html).join('') || '<p class="muted">Noch nichts erfasst.</p>'}
+    <div class="three"><button class="primary" id="add">+ Mahlzeit</button><button class="primary" id="addbz">+ Zucker</button><button class="primary" id="addakt">+ Aktivität</button></div>
     ${draft ? '<a class="btn" href="#erfassen">Offenen Entwurf fortsetzen</a>' : ''}`;
   on('#add', 'click', () => { draft = newMeal(); go('#erfassen'); });
+  on('#addbz', 'click', () => go('#bz'));
+  on('#addakt', 'click', () => go('#akt'));
+}
+
+const hm = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const actRow = a => `<a class="meal" href="#akt/${esc(a.id)}"><span class="thumb bz">${esc(actKind(a.kind).slice(0, 2))}</span>
+  <span class="grow"><strong>${esc(actKind(a.kind))} · ${esc(actLevel(a.intensity))}</strong><br><span class="muted">${esc(hm(a.start))}–${esc(hm(a.end))}${a.note ? ' · ' + esc(a.note) : ''}</span></span></a>`;
+
+const ACT_KINDS = ['Leichte Aktivität', 'Arbeit', 'Sport', 'Krankheit', 'Stress'], INTENS = ['niedrig', 'mittel', 'hoch'];
+async function akt(id) {
+  const old = id ? await db.get('activity', id) : null;
+  if (id && !old) return go('#heute');
+  const now = new Date();
+  const a = old ? { ...old, kind: actKind(old.kind), intensity: actLevel(old.intensity) } : { id: uid(), kind: 'Sport', intensity: 'mittel', start: localInput(now), end: localInput(new Date(+now + 3600000)), note: '' };
+  view.innerHTML = `<a href="#heute">‹ Zurück</a><h1>Aktivität</h1>
+    ${chips('kind', ACT_KINDS, a.kind)}<div class="muted">Intensität</div>${chips('intensity', INTENS, a.intensity)}
+    <div class="two"><label>Beginn<input type="datetime-local" id="start" value="${esc(a.start)}"></label><label>Ende<input type="datetime-local" id="end" value="${esc(a.end)}"></label></div>
+    <label>Notiz<input id="note" value="${esc(a.note)}" placeholder="z. B. Radfahren, Lager"></label>
+    <div class="error" id="err" role="alert"></div><button class="primary" id="save">Speichern</button>${old ? '<button class="danger" id="del">Löschen</button>' : ''}`;
+  for (const g of ['kind', 'intensity']) on(`[data-${g}]`, 'click', (e, el) => { a[g] = el.getAttribute(`data-${g}`); view.querySelectorAll(`[data-${g}]`).forEach(b => b.setAttribute('aria-pressed', b === el)); });
+  on('#del', 'click', async () => { if (confirm('Diese Aktivität löschen?')) { await db.del('activity', a.id); go('#heute'); } });
+  on('#save', 'click', async () => {
+    const start = $('#start').value, end = $('#end').value;
+    if (!start || !end || end <= start) return $('#err').textContent = 'Bitte Beginn und ein späteres Ende angeben.';
+    await db.put('activity', { ...a, start, end, note: $('#note').value.trim() });
+    go('#heute');
+  });
+}
+
+const BZ_SOURCES = ['Sensor', 'Blutmessung'];
+async function bz(id) {
+  const old = id ? await db.get('glucose', id) : null;
+  if (id && !old) return go('#heute');
+  const g = old || { id: uid(), value: '', time: localInput(new Date()), source: 'Sensor', note: '' };
+  view.innerHTML = `<a href="#heute">‹ Zurück</a><h1>Zuckerwert</h1>
+    <label>Wert in mg/dl<input inputmode="numeric" id="value" value="${esc(g.value)}" style="font-size:28px;font-weight:700"></label>
+    <label>Essbeginn<input type="datetime-local" id="time" value="${esc(g.time)}"></label>
+    ${chips('source', BZ_SOURCES, g.source)}
+    <label>Notiz<input id="note" value="${esc(g.note)}" placeholder="z. B. vor dem Sport, Unterzucker behandelt"></label>
+    <div class="error" id="err" role="alert"></div><button class="primary" id="save">Speichern</button>${old ? '<button class="danger" id="del">Löschen</button>' : ''}`;
+  if (!old) $('#value').focus();
+  on('[data-source]', 'click', (e, el) => { g.source = el.dataset.source; view.querySelectorAll('[data-source]').forEach(b => b.setAttribute('aria-pressed', b === el)); });
+  on('#del', 'click', async () => { if (confirm('Diesen Wert löschen?')) { await db.del('glucose', g.id); go('#heute'); } });
+  on('#save', 'click', async () => {
+    const v = num($('#value').value);
+    if (v === null || !Number.isInteger(v) || v < 20 || v > 600) return $('#err').textContent = 'Bitte einen ganzen Wert zwischen 20 und 600 mg/dl eingeben.';
+    if (!$('#time').value) return $('#err').textContent = 'Bitte einen Zeitpunkt angeben.';
+    await db.put('glucose', { ...g, value: v, time: $('#time').value, note: $('#note').value.trim() });
+    go('#heute');
+  });
 }
 
 async function mahlzeiten() {
   const meals = await sortedMeals();
-  view.innerHTML = `<h1>Mahlzeiten</h1><input type="search" id="q" placeholder="Gericht suchen" aria-label="Mahlzeiten suchen"><div id="list" class="card"></div>`;
+  view.innerHTML = `<h1>Mahlzeiten</h1><a class="btn" href="#auswertung">Auswertung KE-Faktor</a><input type="search" id="q" placeholder="Gericht suchen" aria-label="Mahlzeiten suchen"><div id="list" class="card"></div>`;
   const draw = () => { const q = $('#q').value.toLowerCase(); $('#list').innerHTML = meals.filter(m => (title(m) + ' ' + m.note).toLowerCase().includes(q)).map(mealRow).join('') || '<p class="muted">Nichts gefunden.</p>'; };
   on('#q', 'input', draw); draw();
+}
+
+const reasonKind = x => x.startsWith('Bolus ') && x.includes('vor dem Essen') ? 'Bolus zu früh' : x.includes('nachgegessen') ? 'KH nachgegessen' : x.startsWith('Korrektur') ? 'Korrektur' : x.startsWith('Startwert') && x !== 'Startwert fehlt' ? 'Startwert außerhalb des Bereichs' : x.startsWith('Weitere Mahlzeit') ? 'Weitere Mahlzeit' : x.replace(/ \(.*\)$/, '');
+async function auswertung() {
+  const meals = await db.all('meals'), glucose = await db.all('glucose'), acts = await db.all('activity');
+  const res = meals.map(m => ({ m, ev: evaluate(m, meals, glucose, acts) }));
+  const sum = summarize(res);
+  const sign = v => v === null ? '–' : `${v > 0 ? '+' : ''}${fmt(v)} mg/dl`;
+  view.innerHTML = `<a href="#mahlzeiten">‹ Zurück</a><h1>Auswertung</h1>
+    <p class="muted">Differenz = letzter Wert 2–4 h nach dem Essen minus Startwert. Nahe 0 heißt: Faktor passt für diese Mahlzeiten. Geschätzte KH zählen halb.</p>
+    ${Object.entries(GROUPS).map(([k, label]) => `<div class="card"><strong>${label}</strong>
+      <div class="row"><span>${sum[k].n} Mahlzeiten (${sum[k].final} endgültig)</span><span class="big">${sign(sum[k].mean)}</span></div>
+      ${sum[k].items.sort((a, b) => b.m.time.localeCompare(a.m.time)).map(r => `<a class="row" href="#detail/${esc(r.m.id)}" style="text-decoration:none;color:inherit"><span>${esc(new Date(r.m.time).toLocaleDateString('de-DE'))} · ${esc(title(r.m))}${r.ev.weight < 1 ? ' (geschätzt)' : ''}</span><span>${sign(r.ev.delta)}</span></a>`).join('')}</div>`).join('')}
+    <div class="card"><strong>Nicht auswertbar: ${res.filter(r => !r.ev.ok).length}</strong><div class="muted">Häufigste Gründe: ${esc(Object.entries(res.filter(r => !r.ev.ok).flatMap(r => r.ev.reasons.map(reasonKind)).reduce((o, x) => (o[x] = (o[x] || 0) + 1, o), {})).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([x, n]) => `${x} (${n})`).join(', ') || '–')}</div></div>
+    <p class="muted">Nur ein Hinweis zur Besprechung mit dem Diabetesteam, keine Therapieempfehlung.</p>`;
 }
 
 async function detail(id) {
   const m = await db.get('meals', id);
   if (!m) return go('#heute');
+  m.followUps ||= [];
+  const ev = evaluate(m, await db.all('meals'), await db.all('glucose'), await db.all('activity'));
   const kh = mealKh(m);
   view.innerHTML = `<a href="#heute">‹ Zurück</a>${safePhoto(m.photo) ? `<img class="photo" src="${safePhoto(m.photo)}" alt="Foto der Mahlzeit">` : ''}
     <h1>${esc(title(m))}</h1><div class="muted">${esc(m.type)} · ${esc(new Date(m.time).toLocaleString('de-DE'))}</div>
     <div class="card"><div class="big">${fmt(kh)} g KH · ${fmt(ke(kh))} KE</div>
     ${m.items.map(i => `<div class="row"><span>${esc(i.name)}<br><span class="muted">${fmt(i.amount)} ${i.mode === 'portion' ? '× ' + esc(i.portion.name) : 'g'}</span></span><span>${fmt(itemKh(i))} g</span></div>`).join('')}
     ${num(m.extraKh) ? `<div class="row"><span>Zusätzliche KH</span><span>${fmt(num(m.extraKh))} g</span></div>` : ''}</div>
+    <div class="card"><strong>${ev.ok ? `Auswertbar: ${esc(GROUPS[ev.group])}` : 'Nicht für den KE-Faktor auswertbar'}</strong>
+      ${ev.ok ? `<div class="muted">${ev.weight < 1 ? 'KH geschätzt, zählt halb' : 'KH gewogen oder Packung, zählt voll'}${ev.provisional ? ' · vorläufig, bis der Verlauf aus dem Export vorliegt' : ''}</div>` : ''}
+      ${ev.reasons.map(r => `<div>– ${esc(r)}</div>`).join('')}
+      <div class="muted">Start: ${ev.start ?? '–'} mg/dl${ev.after.map(a => ` · nach ${fmt(a.min / 60)} h: ${a.value}`).join('')}${ev.delta !== null ? ` · Differenz ${ev.delta > 0 ? '+' : ''}${ev.delta} mg/dl` : ''}</div></div>
+    <div class="card"><strong>Insulin</strong><div>${m.bolusTime ? `${esc(gapText(ev.gap))} (${esc(hm(m.bolusTime))})` : 'Bolus-Zeitpunkt nicht erfasst'}${num(m.bolusUnits) !== null ? ` · ${fmt(num(m.bolusUnits))} IE` : ''}</div></div>
+    <div class="card"><strong>Nachträge</strong>${m.followUps.map((f, n) => `<div class="row"><span>${esc(hm(f.time))} · ${f.kind === 'kh' ? `${fmt(f.amount)} g KH nachgegessen` : `Korrektur ${fmt(f.amount)} IE`}</span><button data-fudel="${n}" aria-label="Nachtrag entfernen">✕</button></div>`).join('')}
+      <div class="two"><select id="fuKind" aria-label="Art"><option value="kh">KH nachgegessen (g)</option><option value="korrektur">Korrektur (IE)</option></select><input inputmode="decimal" id="fuAmount" aria-label="Menge" placeholder="Menge"></div>
+      <input type="datetime-local" id="fuTime" aria-label="Zeitpunkt" value="${esc(localInput(new Date()))}"><div class="error" id="fuErr" role="alert"></div><button id="fuAdd">Nachtrag speichern</button></div>
     <div class="card"><div>Ermittelt: ${esc(m.certainty)}</div><div>Fett und Eiweiß: ${esc(m.fatProtein || '–')}</div><div>Zucker vorher: ${m.glucose ? esc(m.glucose) + ' mg/dl' : '–'}</div><div>Einflüsse: ${esc(m.context.join(', ') || '–')}</div>${m.note ? `<div>Notiz: ${esc(m.note)}</div>` : ''}</div>
     <button class="primary" id="again">Als neue Mahlzeit übernehmen</button><button id="edit">Bearbeiten</button><button class="danger" id="del">Löschen</button>`;
+  on('#fuAdd', 'click', async () => {
+    const amount = num($('#fuAmount').value);
+    if (!amount || !$('#fuTime').value) return $('#fuErr').textContent = 'Bitte Menge und Zeitpunkt angeben.';
+    m.followUps.push({ kind: $('#fuKind').value, amount, time: $('#fuTime').value }); await db.put('meals', m); detail(id);
+  });
+  on('[data-fudel]', 'click', async (e, el) => { m.followUps.splice(el.dataset.fudel, 1); await db.put('meals', m); detail(id); });
   on('#again', 'click', () => { draft = newMeal(m); go('#erfassen'); });
   on('#edit', 'click', () => { draft = structuredClone(m); go('#erfassen'); });
   on('#del', 'click', async () => { if (confirm('Diese Mahlzeit löschen?')) { await db.del('meals', id); go('#heute'); } });
@@ -73,6 +160,7 @@ async function detail(id) {
 function erfassen() {
   draft ||= newMeal();
   const d = draft;
+  d.followUps ||= []; d.bolusTime ??= ''; d.bolusUnits ??= '';
   view.innerHTML = `<div class="row"><button id="cancel">Abbrechen</button><strong>Mahlzeit</strong><span></span></div>
     ${d.photo ? `<img class="photo" src="${safePhoto(d.photo)}" alt="Foto der Mahlzeit">` : ''}
     <div class="btn filebtn">${d.photo ? 'Foto ersetzen' : 'Foto aufnehmen'}<input type="file" accept="image/*" id="photo" aria-label="Foto der Mahlzeit"></div>
@@ -88,11 +176,15 @@ function erfassen() {
       ${chips('certainty', SOURCES, d.certainty)}</div>
     <label>Bezeichnung<input id="name" value="${esc(d.name)}"></label>
     <div class="muted">Fett und Eiweiß</div>${chips('fatProtein', FATS, d.fatProtein)}
-    <div class="two"><label>Zeitpunkt<input type="datetime-local" id="time" value="${esc(d.time)}"></label><label>Zucker vorher (mg/dl)<input inputmode="numeric" id="glucose" value="${esc(d.glucose)}" placeholder="optional"></label></div>
+    <div class="two"><label>Essbeginn<input type="datetime-local" id="time" value="${esc(d.time)}"></label><label>Zucker vorher (mg/dl)<input inputmode="numeric" id="glucose" value="${esc(d.glucose)}" placeholder="optional"></label></div>
+    <div class="card"><strong>Insulin</strong>
+      <div class="two"><label>Bolus um<input type="datetime-local" id="bolusTime" value="${esc(d.bolusTime)}"></label><label>Bolus (IE)<input inputmode="decimal" id="bolusUnits" value="${esc(d.bolusUnits)}" placeholder="optional"></label></div>
+      <div class="two"><button type="button" id="bolusNow">Bolus jetzt</button><button type="button" id="bolusMeal">Zum Essbeginn</button></div>
+      <div class="muted" id="gap"></div></div>
     ${chips('context', CONTEXT, d.context)}
     <label>Notiz<textarea id="note" rows="2">${esc(d.note)}</textarea></label>
     <div class="error" id="err" role="alert"></div><button class="primary" id="save">Speichern</button>`;
-  const sum = () => { const kh = mealKh(d); $('#sum').textContent = `${fmt(kh)} g · ${fmt(ke(kh))} KE`; };
+  const sum = () => { const kh = mealKh(d); $('#sum').textContent = `${fmt(kh)} g · ${fmt(ke(kh))} KE`; $('#gap').textContent = d.bolusTime && d.time ? gapText(minutes(d.time, d.bolusTime)) : ''; };
   sum();
   on('#cancel', 'click', () => { draft = null; go('#heute'); });
   on('#photo', 'change', async (e) => { const f = e.target.files[0]; if (!f) return; try { d.photo = await shrink(f); erfassen(); } catch { $('#err').textContent = 'Das Foto konnte nicht gelesen werden.'; } });
@@ -102,14 +194,17 @@ function erfassen() {
   on('[data-amount]', 'input', (e, el) => { const i = d.items[el.dataset.amount]; i.raw = el.value; i.amount = num(el.value) ?? 0; view.querySelector(`[data-kh="${el.dataset.amount}"]`).textContent = `${fmt(itemKh(i))} g KH`; sum(); });
   on('[data-unit]', 'change', (e, el) => { const i = d.items[el.dataset.unit]; if (el.value === 'g') { i.mode = 'g'; i.amount = i.portion?.grams ?? 100; } else { i.mode = 'portion'; i.portion = i.portions[el.value]; i.amount = 1; } delete i.raw; erfassen(); });
   on('[data-remove]', 'click', (e, el) => { d.items.splice(el.dataset.remove, 1); erfassen(); });
-  for (const [s, k] of [['#extra', 'extraKh'], ['#name', 'name'], ['#time', 'time'], ['#glucose', 'glucose'], ['#note', 'note']]) on(s, 'input', (e) => { d[k] = e.target.value; sum(); });
+  for (const [s, k] of [['#extra', 'extraKh'], ['#name', 'name'], ['#time', 'time'], ['#glucose', 'glucose'], ['#note', 'note'], ['#bolusTime', 'bolusTime'], ['#bolusUnits', 'bolusUnits']]) on(s, 'input', (e) => { d[k] = e.target.value; sum(); });
+  on('#bolusNow', 'click', () => { d.bolusTime = localInput(new Date()); $('#bolusTime').value = d.bolusTime; sum(); });
+  on('#bolusMeal', 'click', () => { d.bolusTime = d.time; $('#bolusTime').value = d.bolusTime; sum(); });
   on('#pick', 'click', () => { pickForMeal = true; go('#lebensmittel'); });
   on('#save', 'click', async () => {
     const err = t => { $('#err').textContent = t; };
     if (d.items.some(i => num(i.raw ?? i.amount) === null || i.amount <= 0)) return err('Bitte bei jedem Lebensmittel eine Menge größer 0 angeben.');
     if (d.extraKh.trim() && num(d.extraKh) === null) return err('Zusätzliche KH: bitte eine Zahl eingeben.');
     if (!d.items.length && !d.extraKh.trim() && !d.photo) return err('Bitte mindestens ein Foto, ein Lebensmittel oder KH angeben.');
-    if (!d.time) return err('Bitte einen Zeitpunkt angeben.');
+    if (!d.time) return err('Bitte den Essbeginn angeben.');
+    if (d.bolusUnits.trim() && num(d.bolusUnits) === null) return err('Bolus: bitte eine Zahl in IE eingeben.');
     d.items.forEach(i => delete i.raw);
     try { await db.put('meals', d); } catch { return err('Speichern fehlgeschlagen. Ist der Speicher voll?'); }
     draft = null; navigator.storage?.persist?.(); go('#heute');
@@ -214,14 +309,14 @@ async function scan() {
 }
 
 async function daten() {
-  const meals = await db.all('meals'), foods = await db.all('foods');
-  view.innerHTML = `<h1>Daten</h1><div class="card"><div>${meals.length} Mahlzeiten · ${foods.length} Lebensmittel</div><div class="muted">Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.</div></div>
+  const meals = await db.all('meals'), foods = await db.all('foods'), glucose = await db.all('glucose'), activity = await db.all('activity');
+  view.innerHTML = `<h1>Daten</h1><div class="card"><div>${meals.length} Mahlzeiten · ${foods.length} Lebensmittel · ${glucose.length} Zuckerwerte · ${activity.length} Aktivitäten</div><div class="muted">Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.</div></div>
     <button class="primary" id="export">Sicherung herunterladen</button>
     <div class="btn filebtn">Sicherung einlesen<input type="file" id="import" accept=".json,application/json" aria-label="Sicherung einlesen"></div>
     <div id="msg" role="status"></div><p class="muted">Produktdaten: Open Food Facts (ODbL). Diese App dokumentiert nur und berechnet keine Insulindosis.</p>`;
   on('#export', 'click', () => {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'mahlzeiten', version: 1, meals, foods })], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'mahlzeiten', version: 3, meals, foods, glucose, activity })], { type: 'application/json' }));
     a.download = `mahlzeiten-sicherung-${dayKey(new Date())}.json`; a.click();
   });
   on('#import', 'change', async e => {
@@ -229,10 +324,15 @@ async function daten() {
       const j = JSON.parse(await e.target.files[0].text());
       const okMeal = m => m && typeof m.id === 'string' && typeof m.time === 'string' && Array.isArray(m.items) && Array.isArray(m.context);
       const okFood = f => f && typeof f.id === 'string' && typeof f.name === 'string' && Array.isArray(f.portions);
-      if (j.app !== 'mahlzeiten' || !j.meals.every(okMeal) || !j.foods.every(okFood)) throw 0;
-      if (!confirm(`${j.meals.length} Mahlzeiten und ${j.foods.length} Lebensmittel einlesen? Gleiche Einträge werden überschrieben.`)) return;
+      const okBz = g => g && typeof g.id === 'string' && typeof g.time === 'string' && Number.isInteger(g.value);
+      j.glucose ||= []; j.activity ||= [];
+      const okAct = a => a && typeof a.id === 'string' && typeof a.start === 'string' && typeof a.end === 'string' && typeof a.kind === 'string';
+      if (j.app !== 'mahlzeiten' || !j.meals.every(okMeal) || !j.foods.every(okFood) || !j.glucose.every(okBz) || !j.activity.every(okAct)) throw 0;
+      if (!confirm(`${j.meals.length} Mahlzeiten und ${j.foods.length} Lebensmittel , ${j.glucose.length} Zuckerwerte und ${j.activity.length} Aktivitäten einlesen? Gleiche Einträge werden überschrieben.`)) return;
       for (const m of j.meals) await db.put('meals', m);
       for (const f of j.foods) await db.put('foods', f);
+      for (const g of j.glucose) await db.put('glucose', g);
+      for (const a of j.activity) await db.put('activity', a);
       await daten(); $('#msg').textContent = 'Sicherung eingelesen.';
     } catch { $('#msg').textContent = 'Diese Datei ist keine gültige Sicherung.'; }
   });
@@ -250,13 +350,13 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-const routes = { heute, mahlzeiten, detail, erfassen, lebensmittel, lm, scan, daten };
+const routes = { heute, bz, akt, auswertung, mahlzeiten, detail, erfassen, lebensmittel, lm, scan, daten };
 function render() {
   stopScan?.(); stopScan = null;
   const [name, arg] = location.hash.slice(1).split('/');
   const route = routes[name] ? name : 'heute';
-  if (['heute', 'mahlzeiten', 'daten'].includes(route)) pickForMeal = false;
-  document.querySelectorAll('#nav a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + route));
+  if (['heute', 'mahlzeiten', 'daten', 'bz', 'akt'].includes(route)) pickForMeal = false;
+  document.querySelectorAll('#nav a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + (['bz', 'akt'].includes(route) ? 'heute' : route === 'auswertung' ? 'mahlzeiten' : route)));
   scrollTo(0, 0);
   routes[route](arg);
 }

@@ -2,8 +2,8 @@
 let dbp;
 function open() {
   return dbp ||= new Promise((ok, fail) => {
-    const r = indexedDB.open('mahlzeiten', 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore('meals', { keyPath: 'id' }); r.result.createObjectStore('foods', { keyPath: 'id' }); };
+    const r = indexedDB.open('mahlzeiten', 3);
+    r.onupgradeneeded = () => { for (const n of ['meals', 'foods', 'glucose', 'activity']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); };
     r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error);
   });
 }
