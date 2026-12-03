@@ -1,0 +1,13 @@
+import { series, deltaSeries, interp, medianCurve, deltaChip, mealCurve, overlay } from './charts.mjs';
+import assert from 'node:assert/strict';
+const m = { time: '2026-12-03T12:00', glucose: '', followUps: [{ kind: 'kh', amount: 15, time: '2026-12-03T14:00' }] };
+const g = [{ time: '2026-12-03T11:40', value: 110 }, { time: '2026-12-03T13:00', value: 180 }, { time: '2026-12-03T16:00', value: 120 }, { time: '2026-12-03T17:00', value: 99 }];
+assert.deepEqual(series(m, g).map(p => p.min), [-20, 60, 240]);
+assert.deepEqual(deltaSeries(m, g, 110), [{ min: 0, d: 0 }, { min: 60, d: 70 }, { min: 240, d: 10 }]);
+assert.equal(interp([{ min: 0, d: 0 }, { min: 60, d: 60 }], 30), 30); assert.equal(interp([{ min: 0, d: 0 }], 30), null);
+assert.deepEqual(medianCurve([[{ min: 0, d: 0 }, { min: 240, d: 40 }], [{ min: 0, d: 0 }, { min: 240, d: 0 }], [{ min: 0, d: 0 }, { min: 120, d: 90 }]], 120), [{ min: 0, d: 0 }, { min: 120, d: 20 }, { min: 240, d: 20 }]);
+assert.match(deltaChip(-20), /good">-20</); assert.match(deltaChip(21), /mid">\+21</); assert.match(deltaChip(51), /bad/); assert.equal(deltaChip(null), '');
+const svg = mealCurve({ ...m, followUps: [{ kind: 'kh', amount: 15, time: 'x<y' }] }, series(m, g), 100, [{ kind: '<b>', start: '2026-12-03T14:30', end: '2026-12-03T15:30' }]);
+assert.ok(svg.includes('&lt;b&gt;') && !svg.includes('<b>') && !svg.includes('NaN'));
+assert.ok(!overlay([{ curves: [[{ min: 0, d: 0 }, { min: 240, d: 5 }]], median: [{ min: 0, d: 0 }, { min: 240, d: 5 }], color: '#000', dash: '' }]).includes('NaN'));
+console.log('CHARTS OK');

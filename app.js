@@ -1,4 +1,4 @@
-import { num, fmt, itemKh, mealKh, ke, dayKey, localInput, fromOFF, evaluate, minutes, gapText, RULES, GROUPS, summarize, actKind, actLevel } from './logic.js';
+import { num, fmt, itemKh, mealKh, ke, dayKey, localInput, fromOFF, evaluate, minutes, gapText, RULES, GROUPS, summarize, actKind, actLevel, quality, streaks, progress, reminders, TARGET } from './logic.js';
 import * as db from './db.js';
 import { series, deltaSeries, medianCurve, deltaChip, sparkline, mealCurve, overlay } from './charts.js';
 
@@ -24,13 +24,12 @@ function newMeal(base) {
   const now = new Date(), h = now.getHours();
   const type = h < 11 ? 'Frühstück' : h < 15 ? 'Mittag' : h >= 17 && h < 22 ? 'Abend' : 'Snack';
   const m = { id: uid(), name: '', type, time: localInput(now), items: [], extraKh: '', certainty: 'geschätzt', fatProtein: '', glucose: '', context: [], note: '', photo: '', bolusTime: '', bolusUnits: '', followUps: [] };
-  if (base) Object.assign(m, { name: base.name, items: structuredClone(base.items), extraKh: base.extraKh, fatProtein: base.fatProtein });
-  return m;
+  if (base) Object.assign(m, { name: base.name, items: structuredClone(base.items), extraKh: base.extraKh, fatProtein: base.fatProtein, certainty: base.certainty });
+  return prep(m);
 }
-const ENTRY = { meal: 'Mahlzeit', bz: 'Zucker', act: 'Aktivität' };
-function newEntry(base) {
-  const m = newMeal(base);
-  return Object.assign(m, { kinds: { meal: true, bz: !base, act: false }, bzIn: { value: '', source: 'Sensor' }, actIn: { kind: 'Sport', intensity: 'mittel', end: localInput(new Date(Date.now() + 3600000)) } });
+// Felder nur für das Formular, werden beim Speichern entfernt
+function prep(m, editing = false) {
+  return Object.assign(m, { editing, bzBefore: '', bolusMode: editing ? (m.bolusTime ? 'given' : 'later') : '', act: { on: false, kind: 'Sport', intensity: 'mittel', end: '' } });
 }
 const hm = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 const title = m => m.name || m.items.map(i => i.name).join(', ') || m.type;
@@ -60,9 +59,22 @@ async function heute() {
   const line = [...meals.map(m => ({ t: m.time, html: mealRow(m, signal(m, A)) })), ...bz.map(g => ({ t: g.time, html: bzRow(g) })), ...acts.map(a => ({ t: a.start, html: actRow(a) }))].sort((a, b) => a.t.localeCompare(b.t));
   view.innerHTML = `<div class="muted">${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>Heute</h1>
     <div class="card"><div class="row"><div><div class="big" id="daykh">${fmt(kh)} g</div><div class="muted">Kohlenhydrate</div></div><div><div class="big">${fmt(ke(kh))}</div><div class="muted">KE</div></div><div><div class="big">${meals.length}</div><div class="muted">Mahlzeiten</div></div></div></div>
+    ${reminders(A.meals, A.glucose).map(r => `<a class="remind" href="${r.kind === 'bolus' ? `#detail/${esc(r.m.id)}` : '#bz'}"><span>${r.kind === 'bolus' ? 'Bolus für' : '2-h-Wert für'} ${esc(title(r.m))} ${r.kind === 'bolus' ? 'noch eintragen' : 'fehlt'}</span><strong>Eintragen</strong></a>`).join('')}
     ${line.map(x => x.html).join('') || '<p class="muted">Noch nichts erfasst. Neuer Eintrag über das Plus unten.</p>'}
+    ${gameCard(A)}
     ${draft ? '<a class="btn" href="#erfassen">Offenen Entwurf fortsetzen</a>' : ''}`;
 
+}
+
+function gameCard(A) {
+  if (!A.meals.length) return '';
+  const st = streaks(A.meals, A.glucose), pr = progress(A.meals, A.glucose, A.acts);
+  return `<div class="card"><div class="two">
+      <div class="stat"><span class="muted">Vollständig</span><strong>${st.days} ${st.days === 1 ? 'Tag' : 'Tage'}</strong></div>
+      <div class="stat"><span class="muted">Bolus pünktlich</span><strong>${st.punctual} in Folge</strong></div></div>
+    <div class="muted">Auf dem Weg zur Auswertung</div>
+    ${Object.entries(pr).map(([t, n]) => `<div class="prog"><div class="row"><span>${t}</span><span>${Math.min(n, TARGET)} / ${TARGET}${n >= TARGET ? ' · bereit' : ''}</span></div><div class="bar"><i style="width:${Math.min(100, n / TARGET * 100)}%"></i></div></div>`).join('')}
+    <div class="muted">Vollständig = jede Mahlzeit mit Bolus-Zeit, Startwert und Wert nach 2–4 h. Belohnt wird die Dokumentation, nie der Zuckerwert.</div></div>`;
 }
 
 const actRow = a => `<a class="meal" href="#akt/${esc(a.id)}"><span class="thumb bz">${esc(actKind(a.kind).slice(0, 2))}</span>
@@ -96,7 +108,7 @@ async function bz(id) {
   const g = old || { id: uid(), value: '', time: localInput(new Date()), source: 'Sensor', note: '' };
   view.innerHTML = `<a href="#heute">‹ Zurück</a><h1>Zuckerwert</h1>
     <label>Wert in mg/dl<input inputmode="numeric" id="value" value="${esc(g.value)}" style="font-size:28px;font-weight:700"></label>
-    <label>Essbeginn<input type="datetime-local" id="time" value="${esc(g.time)}"></label>
+    <label>Zeitpunkt<input type="datetime-local" id="time" value="${esc(g.time)}"></label>
     ${chips('source', BZ_SOURCES, g.source)}
     <label>Notiz<input id="note" value="${esc(g.note)}" placeholder="z. B. vor dem Sport, Unterzucker behandelt"></label>
     <div class="error" id="err" role="alert"></div><button class="primary" id="save">Speichern</button>${old ? '<button class="danger" id="del">Löschen</button>' : ''}`;
@@ -161,7 +173,9 @@ async function detail(id) {
       ${ev.ok ? `<div class="muted">${ev.weight < 1 ? 'KH geschätzt, zählt halb' : 'KH gewogen oder Packung, zählt voll'}${ev.provisional ? ' · vorläufig, bis der Verlauf aus dem Export vorliegt' : ''}</div>` : ''}
       ${ev.reasons.map(r => `<div>– ${esc(r)}</div>`).join('')}
       <div class="muted">Start: ${ev.start ?? '–'} mg/dl${ev.after.map(a => ` · nach ${fmt(a.min / 60)} h: ${a.value}`).join('')}${ev.delta !== null ? ` · Differenz ${ev.delta > 0 ? '+' : ''}${ev.delta} mg/dl` : ''}</div></div>
-    <div class="card"><strong>Insulin</strong><div>${m.bolusTime ? `${esc(gapText(ev.gap))} (${esc(hm(m.bolusTime))})` : 'Bolus-Zeitpunkt nicht erfasst'}${num(m.bolusUnits) !== null ? ` · ${fmt(num(m.bolusUnits))} IE` : ''}</div></div>
+    <div class="card"><strong>Insulin</strong><div>${m.bolusTime ? `${esc(gapText(ev.gap))} (${esc(hm(m.bolusTime))})` : 'Bolus-Zeitpunkt noch offen'}${num(m.bolusUnits) !== null ? ` · ${fmt(num(m.bolusUnits))} IE` : ''}</div>
+      ${m.bolusTime ? '' : `<button class="primary" id="bolusNowD">Bolus jetzt gegeben</button><div class="two"><input type="datetime-local" id="bolusAt" aria-label="Bolus um" value="${esc(m.time)}"><button id="bolusAtSave">Zeit übernehmen</button></div>`}</div>
+    ${(q => `<div class="card"><div class="row"><strong>Dokumentation</strong>${ring(q.done, q.total)}</div>${q.missing.length ? `<div class="muted">Fehlt: ${esc(q.missing.join(', '))}</div>` : '<div class="muted">Vollständig dokumentiert</div>'}</div>`)(quality(m, A.glucose))}
     <div class="card"><strong>Nachträge</strong>${m.followUps.map((f, n) => `<div class="row"><span>${esc(hm(f.time))} · ${f.kind === 'kh' ? `${fmt(f.amount)} g KH nachgegessen` : `Korrektur ${fmt(f.amount)} IE`}</span><button data-fudel="${n}" aria-label="Nachtrag entfernen">✕</button></div>`).join('')}
       <div class="two"><select id="fuKind" aria-label="Art"><option value="kh">KH nachgegessen (g)</option><option value="korrektur">Korrektur (IE)</option></select><input inputmode="decimal" id="fuAmount" aria-label="Menge" placeholder="Menge"></div>
       <input type="datetime-local" id="fuTime" aria-label="Zeitpunkt" value="${esc(localInput(new Date()))}"><div class="error" id="fuErr" role="alert"></div><button id="fuAdd">Nachtrag speichern</button></div>
@@ -173,85 +187,103 @@ async function detail(id) {
     m.followUps.push({ kind: $('#fuKind').value, amount, time: $('#fuTime').value }); await db.put('meals', m); detail(id);
   });
   on('[data-fudel]', 'click', async (e, el) => { m.followUps.splice(el.dataset.fudel, 1); await db.put('meals', m); detail(id); });
-  on('#again', 'click', () => { draft = newEntry(m); go('#erfassen'); });
-  on('#edit', 'click', () => { draft = Object.assign(structuredClone(m), { kinds: { meal: true }, editing: true }); go('#erfassen'); });
+  const setBolus = async t => { m.bolusTime = t; delete m.bolusPending; await db.put('meals', m); detail(id); };
+  on('#bolusNowD', 'click', () => setBolus(localInput(new Date())));
+  on('#bolusAtSave', 'click', () => $('#bolusAt').value && setBolus($('#bolusAt').value));
+  on('#again', 'click', () => { draft = newMeal(m); go('#erfassen'); });
+  on('#edit', 'click', () => { draft = prep(structuredClone(m), true); go('#erfassen'); });
   on('#del', 'click', async () => { if (confirm('Diese Mahlzeit löschen?')) { await db.del('meals', id); go('#heute'); } });
 }
 
+const ring = (done, total) => { const c = 2 * Math.PI * 15, f = done / total; return `<svg class="ring" viewBox="0 0 40 40" width="40" height="40" role="img" aria-label="${done} von ${total}"><circle cx="20" cy="20" r="15" fill="none" stroke="#DCE5E2" stroke-width="5"/><circle cx="20" cy="20" r="15" fill="none" stroke="#0F6B5C" stroke-width="5" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 20 20)" stroke-linecap="round"/><text x="20" y="24" text-anchor="middle" font-size="11" fill="#14231F">${done}/${total}</text></svg>`; };
+
+// Plus: Schnellauswahl
+async function neu() {
+  draft = null;
+  const meals = (await sortedMeals()).slice(0, 40), seen = new Set(), recent = [];
+  for (const m of meals) { const k = title(m) + '|' + fmt(mealKh(m)); if ((m.items.length || num(m.extraKh)) && !seen.has(k)) { seen.add(k); recent.push(m); } if (recent.length === 5) break; }
+  view.innerHTML = `<h1>Neuer Eintrag</h1>
+    <div class="tiles"><button class="tile main" id="tMeal"><span class="ico">🍽</span>Mahlzeit</button><a class="tile" href="#bz"><span class="ico">💧</span>Zucker</a><a class="tile" href="#akt"><span class="ico">🏃</span>Aktivität</a></div>
+    ${recent.length ? `<h2>Zuletzt gegessen</h2>${recent.map(m => `<button class="recent" data-recent="${esc(m.id)}"><span>${esc(title(m))}</span><strong>${fmt(mealKh(m))} g</strong></button>`).join('')}<div class="muted">Übernimmt Lebensmittel und Mengen, Zeitpunkt ist jetzt.</div>` : ''}`;
+  on('#tMeal', 'click', () => { draft = newMeal(); go('#erfassen'); });
+  on('[data-recent]', 'click', (e, el) => { draft = newMeal(recent.find(m => m.id === el.dataset.recent)); go('#erfassen'); });
+}
+
+const BOLUS = { given: 'gegeben', now: 'jetzt', later: 'kommt noch' };
 function erfassen() {
-  draft ||= newEntry();
+  if (!draft) draft = newMeal();
   const d = draft;
-  d.followUps ||= []; d.bolusTime ??= ''; d.bolusUnits ??= ''; d.kinds ||= { meal: true };
-  const K = d.kinds;
-  const entryChips = `<div class="chips">${Object.entries(ENTRY).map(([k, l]) => `<button type="button" data-entry="${k}" aria-pressed="${!!K[k]}">${l}</button>`).join('')}</div>`;
-  const bzSec = K.bz ? `<div class="card"><strong>Zucker</strong><div class="two"><label>Wert (mg/dl)<input inputmode="numeric" id="bzValue" value="${esc(d.bzIn.value)}"></label><div>${chips('bzsrc', BZ_SOURCES, d.bzIn.source)}</div></div></div>` : '';
-  const actSec = K.act ? `<div class="card"><strong>Aktivität</strong>${chips('akind', ACT_KINDS, d.actIn.kind)}<div class="muted">Intensität</div>${chips('alevel', INTENS, d.actIn.intensity)}
-      <label>Ende<input type="datetime-local" id="actEnd" value="${esc(d.actIn.end)}"></label></div>` : '';
-  view.innerHTML = `<div class="row"><button id="cancel">Abbrechen</button><strong>${d.editing ? 'Mahlzeit bearbeiten' : 'Neuer Eintrag'}</strong><span></span></div>
-    ${d.editing ? '' : entryChips}
-    <label>${K.meal ? 'Essbeginn' : 'Zeitpunkt'}<input type="datetime-local" id="time" value="${esc(d.time)}"></label>
-    ${bzSec}${actSec}
-    ${K.meal ? `<h2>Mahlzeit</h2>${d.photo ? `<img class="photo" src="${safePhoto(d.photo)}" alt="Foto der Mahlzeit">` : ''}
-    <div class="btn filebtn">${d.photo ? 'Foto ersetzen' : 'Foto aufnehmen'}<input type="file" accept="image/*" id="photo" aria-label="Foto der Mahlzeit"></div>
-    ${chips('type', TYPES, d.type)}
-    <div class="card">${d.items.map((i, n) => `<div class="card" style="padding:0">
-        <div class="row"><strong>${esc(i.name)}</strong><strong data-kh="${n}">${fmt(itemKh(i))} g KH</strong></div>
-        <div class="row"><input inputmode="decimal" data-amount="${n}" value="${esc(String(i.raw ?? i.amount).replace('.', ','))}" aria-label="Menge" style="width:90px">
+  d.followUps ||= []; d.bolusTime ??= ''; d.bolusUnits ??= ''; d.act ||= { on: false }; d.bzBefore ??= '';
+  const kh = () => mealKh(d);
+  view.innerHTML = `<div class="row"><button id="cancel">Abbrechen</button><strong>${d.editing ? 'Mahlzeit bearbeiten' : 'Mahlzeit'}</strong><span style="width:72px"></span></div>
+    ${d.photo ? `<img class="photo" src="${safePhoto(d.photo)}" alt="Foto der Mahlzeit">` : ''}
+    <div class="btn filebtn">📷 ${d.photo ? 'Foto ersetzen' : 'Foto aufnehmen'}<input type="file" accept="image/*" id="photo" aria-label="Foto der Mahlzeit"></div>
+    <div class="hero"><span class="hero-num" id="sum"></span><span class="muted" id="sumKe"></span></div>
+    <div class="two"><label>Essbeginn<input type="datetime-local" id="time" value="${esc(d.time)}"></label><label>Art<select id="type">${TYPES.map(t => `<option ${t === d.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+    <div class="card">
+      ${d.items.map((i, n) => `<div class="item"><div class="row"><span>${esc(i.name)}</span><strong data-kh="${n}">${fmt(itemKh(i))} g</strong></div>
+        <div class="row"><input inputmode="decimal" data-amount="${n}" value="${esc(String(i.raw ?? i.amount).replace('.', ','))}" aria-label="Menge" style="width:80px">
           <select data-unit="${n}" aria-label="Einheit"><option value="g" ${i.mode === 'g' ? 'selected' : ''}>g</option>${i.portions.map((p, k) => `<option value="${k}" ${i.mode === 'portion' && i.portion.name === p.name ? 'selected' : ''}>× ${esc(p.name)} (${fmt(p.grams)} g)</option>`).join('')}</select>
-          <button data-remove="${n}" aria-label="Entfernen">✕</button></div></div>`).join('')}
-      <button id="pick">+ Lebensmittel oder Barcode</button>
-      <label>Zusätzliche KH ohne Lebensmittel (g)<input inputmode="decimal" id="extra" value="${esc(d.extraKh)}"></label>
-      <div class="row"><strong>Summe</strong><span class="big" id="sum"></span></div>
-      ${chips('certainty', SOURCES, d.certainty)}</div>
-    <label>Bezeichnung<input id="name" value="${esc(d.name)}"></label>
-    <div class="muted">Fett und Eiweiß</div>${chips('fatProtein', FATS, d.fatProtein)}
-    ${d.glucose ? `<label>Zucker vorher (mg/dl)<input inputmode="numeric" id="glucose" value="${esc(d.glucose)}"></label>` : ''}
-    <div class="card"><strong>Insulin</strong>
-      <div class="two"><label>Bolus um<input type="datetime-local" id="bolusTime" value="${esc(d.bolusTime)}"></label><label>Bolus (IE)<input inputmode="decimal" id="bolusUnits" value="${esc(d.bolusUnits)}" placeholder="optional"></label></div>
-      <div class="two"><button type="button" id="bolusNow">Bolus jetzt</button><button type="button" id="bolusMeal">Zum Essbeginn</button></div>
-      <div class="muted" id="gap"></div></div>
-    ${chips('context', CONTEXT, d.context)}
-    <label>Notiz<textarea id="note" rows="2">${esc(d.note)}</textarea></label>` : ''}
+          <button data-remove="${n}" aria-label="${esc(i.name)} entfernen">✕</button></div></div>`).join('')}
+      <div class="two"><button id="pick">+ Lebensmittel</button><label class="inline">KH direkt<input inputmode="decimal" id="extra" value="${esc(d.extraKh)}" placeholder="g"></label></div>
+      <div class="seg">${SOURCES.map(v => `<button type="button" data-certainty="${v}" aria-pressed="${d.certainty === v}">${v}</button>`).join('')}</div></div>
+    <div class="muted">Bolus</div>
+    <div class="seg">${Object.entries(BOLUS).map(([k, l]) => `<button type="button" data-bolus="${k}" aria-pressed="${d.bolusMode === k}">${l}</button>`).join('')}</div>
+    ${d.bolusMode === 'given' ? `<label>Bolus um<input type="datetime-local" id="bolusTime" value="${esc(d.bolusTime || d.time)}"></label>` : ''}
+    <div class="muted" id="gap"></div>
+    ${d.editing ? '' : `<label class="inline line">Zucker vorher (mg/dl)<input inputmode="numeric" id="bzBefore" value="${esc(d.bzBefore)}" placeholder="optional"></label>`}
+    <details class="more" ${d.moreOpen ? 'open' : ''}><summary>Mehr: Bezeichnung, Fett/Eiweiß, Einflüsse, Notiz</summary>
+      <label>Bezeichnung<input id="name" value="${esc(d.name)}" placeholder="z. B. Nudeln Bolognese"></label>
+      <div class="muted">Fett und Eiweiß</div>${chips('fatProtein', FATS, d.fatProtein)}
+      <div class="muted">Einflüsse</div>${chips('context', CONTEXT, d.context)}
+      <label>Bolus in IE (optional)<input inputmode="decimal" id="bolusUnits" value="${esc(d.bolusUnits)}"></label>
+      ${d.glucose ? `<label>Zucker vorher, alter Eintrag (mg/dl)<input inputmode="numeric" id="glucose" value="${esc(d.glucose)}"></label>` : ''}
+      ${d.editing ? '' : `<label class="check"><input type="checkbox" id="actOn" ${d.act.on ? 'checked' : ''}> Aktivität mit erfassen</label>
+      ${d.act.on ? `${chips('akind', ACT_KINDS, d.act.kind)}${chips('alevel', INTENS, d.act.intensity)}<label>Ende der Aktivität<input type="datetime-local" id="actEnd" value="${esc(d.act.end)}"></label>` : ''}`}
+      <label>Notiz<textarea id="note" rows="2">${esc(d.note)}</textarea></label></details>
     <div class="error" id="err" role="alert"></div><button class="primary" id="save">Speichern</button>`;
-  const sum = () => { if (!K.meal) return; const kh = mealKh(d); $('#sum').textContent = `${fmt(kh)} g · ${fmt(ke(kh))} KE`; $('#gap').textContent = d.bolusTime && d.time ? gapText(minutes(d.time, d.bolusTime)) : ''; };
+  const sum = () => {
+    $('#sum').textContent = `${fmt(kh())} g`; $('#sumKe').textContent = `${fmt(kh() / 10)} KE`;
+    const bt = d.bolusMode === 'given' ? d.bolusTime || d.time : d.bolusMode === 'now' ? localInput(new Date()) : '';
+    $('#gap').textContent = bt && d.time ? gapText(minutes(d.time, bt)) : d.bolusMode === 'later' ? 'Erinnerung erscheint auf „Heute“' : '';
+  };
   sum();
+  const rerender = () => { d.moreOpen = $('details.more')?.open; erfassen(); };
   on('#cancel', 'click', () => { draft = null; go('#heute'); });
-  on('[data-entry]', 'click', (e, el) => { K[el.dataset.entry] = !K[el.dataset.entry]; erfassen(); });
-  on('#bzValue', 'input', e => { d.bzIn.value = e.target.value; });
-  on('#actEnd', 'input', e => { d.actIn.end = e.target.value; });
-  for (const [g, k, o] of [['bzsrc', 'source', 'bzIn'], ['akind', 'kind', 'actIn'], ['alevel', 'intensity', 'actIn']])
-    on(`[data-${g}]`, 'click', (e, el) => { d[o][k] = el.getAttribute(`data-${g}`); view.querySelectorAll(`[data-${g}]`).forEach(b => b.setAttribute('aria-pressed', b === el)); });
-  on('#photo', 'change', async (e) => { const f = e.target.files[0]; if (!f) return; try { d.photo = await shrink(f); erfassen(); } catch { $('#err').textContent = 'Das Foto konnte nicht gelesen werden.'; } });
-  for (const [g, key] of [['type', 'type'], ['certainty', 'certainty'], ['fatprotein', 'fatProtein']])
-    on(`[data-${g}]`, 'click', (e, el) => { const v = el.getAttribute(`data-${g}`); d[key] = key === 'fatProtein' && d[key] === v ? '' : v; erfassen(); });
-  on('[data-context]', 'click', (e, el) => { const v = el.dataset.context; d.context = d.context.includes(v) ? d.context.filter(x => x !== v) : [...d.context, v]; erfassen(); });
-  on('[data-amount]', 'input', (e, el) => { const i = d.items[el.dataset.amount]; i.raw = el.value; i.amount = num(el.value) ?? 0; view.querySelector(`[data-kh="${el.dataset.amount}"]`).textContent = `${fmt(itemKh(i))} g KH`; sum(); });
-  on('[data-unit]', 'change', (e, el) => { const i = d.items[el.dataset.unit]; if (el.value === 'g') { i.mode = 'g'; i.amount = i.portion?.grams ?? 100; } else { i.mode = 'portion'; i.portion = i.portions[el.value]; i.amount = 1; } delete i.raw; erfassen(); });
-  on('[data-remove]', 'click', (e, el) => { d.items.splice(el.dataset.remove, 1); erfassen(); });
-  for (const [s, k] of [['#extra', 'extraKh'], ['#name', 'name'], ['#time', 'time'], ['#glucose', 'glucose'], ['#note', 'note'], ['#bolusTime', 'bolusTime'], ['#bolusUnits', 'bolusUnits']]) on(s, 'input', (e) => { d[k] = e.target.value; sum(); });
-  on('#bolusNow', 'click', () => { d.bolusTime = localInput(new Date()); $('#bolusTime').value = d.bolusTime; sum(); });
-  on('#bolusMeal', 'click', () => { d.bolusTime = d.time; $('#bolusTime').value = d.bolusTime; sum(); });
-  on('#pick', 'click', () => { pickForMeal = true; go('#lebensmittel'); });
+  on('#photo', 'change', async (e) => { const f = e.target.files[0]; if (!f) return; try { d.photo = await shrink(f); rerender(); } catch { $('#err').textContent = 'Das Foto konnte nicht gelesen werden.'; } });
+  on('#type', 'change', e => { d.type = e.target.value; });
+  on('[data-certainty]', 'click', (e, el) => { d.certainty = el.dataset.certainty; rerender(); });
+  on('[data-bolus]', 'click', (e, el) => { d.bolusMode = el.dataset.bolus; if (d.bolusMode === 'given' && !d.bolusTime) d.bolusTime = d.time; rerender(); });
+  on('[data-fatprotein]', 'click', (e, el) => { const v = el.dataset.fatprotein; d.fatProtein = d.fatProtein === v ? '' : v; rerender(); });
+  on('[data-context]', 'click', (e, el) => { const v = el.dataset.context; d.context = d.context.includes(v) ? d.context.filter(x => x !== v) : [...d.context, v]; rerender(); });
+  on('#actOn', 'change', e => { d.act.on = e.target.checked; if (d.act.on && !d.act.end) d.act.end = localInput(new Date(new Date(d.time).getTime() + 3600000)); rerender(); });
+  for (const [g, k] of [['akind', 'kind'], ['alevel', 'intensity']]) on(`[data-${g}]`, 'click', (e, el) => { d.act[k] = el.getAttribute(`data-${g}`); rerender(); });
+  on('#actEnd', 'input', e => { d.act.end = e.target.value; });
+  on('[data-amount]', 'input', (e, el) => { const i = d.items[el.dataset.amount]; i.raw = el.value; i.amount = num(el.value) ?? 0; view.querySelector(`[data-kh="${el.dataset.amount}"]`).textContent = `${fmt(itemKh(i))} g`; sum(); });
+  on('[data-unit]', 'change', (e, el) => { const i = d.items[el.dataset.unit]; if (el.value === 'g') { i.mode = 'g'; i.amount = i.portion?.grams ?? 100; } else { i.mode = 'portion'; i.portion = i.portions[el.value]; i.amount = 1; } delete i.raw; rerender(); });
+  on('[data-remove]', 'click', (e, el) => { d.items.splice(el.dataset.remove, 1); rerender(); });
+  for (const [s, k] of [['#extra', 'extraKh'], ['#name', 'name'], ['#time', 'time'], ['#glucose', 'glucose'], ['#note', 'note'], ['#bolusTime', 'bolusTime'], ['#bolusUnits', 'bolusUnits'], ['#bzBefore', 'bzBefore']]) on(s, 'input', (e) => { d[k] = e.target.value; sum(); });
+  on('#pick', 'click', () => { d.moreOpen = $('details.more')?.open; pickForMeal = true; go('#lebensmittel'); });
   on('#save', 'click', async () => {
     const err = t => { $('#err').textContent = t; };
-    if (!K.meal && !K.bz && !K.act) return err('Bitte Mahlzeit, Zucker oder Aktivität auswählen.');
-    if (!d.time) return err('Bitte einen Zeitpunkt angeben.');
-    const bzv = num(d.bzIn?.value);
-    if (K.bz && (bzv === null || !Number.isInteger(bzv) || bzv < 20 || bzv > 600)) return err('Zucker: bitte einen ganzen Wert zwischen 20 und 600 mg/dl eingeben.');
-    if (K.act && (!d.actIn.end || d.actIn.end <= d.time)) return err('Aktivität: das Ende muss nach dem Zeitpunkt liegen.');
-    if (K.meal) {
-    if (d.items.some(i => num(i.raw ?? i.amount) === null || i.amount <= 0)) return err('Bitte bei jedem Lebensmittel eine Menge größer 0 angeben.');
-    if (d.extraKh.trim() && num(d.extraKh) === null) return err('Zusätzliche KH: bitte eine Zahl eingeben.');
-    if (!d.items.length && !d.extraKh.trim() && !d.photo) return err('Bitte mindestens ein Foto, ein Lebensmittel oder KH angeben.');
     if (!d.time) return err('Bitte den Essbeginn angeben.');
+    if (d.items.some(i => num(i.raw ?? i.amount) === null || i.amount <= 0)) return err('Bitte bei jedem Lebensmittel eine Menge größer 0 angeben.');
+    if (d.extraKh.trim() && num(d.extraKh) === null) return err('KH direkt: bitte eine Zahl eingeben.');
+    if (!d.items.length && !d.extraKh.trim() && !d.photo) return err('Bitte ein Foto, ein Lebensmittel oder KH angeben.');
+    if (!d.bolusMode) return err('Bitte beim Bolus angeben: gegeben, jetzt oder kommt noch.');
+    if (d.bolusMode === 'given' && !d.bolusTime) return err('Bitte angeben, wann der Bolus gegeben wurde.');
     if (d.bolusUnits.trim() && num(d.bolusUnits) === null) return err('Bolus: bitte eine Zahl in IE eingeben.');
-    }
+    const bzv = num(d.bzBefore);
+    if (d.bzBefore.trim() && (bzv === null || !Number.isInteger(bzv) || bzv < 20 || bzv > 600)) return err('Zucker vorher: bitte einen ganzen Wert zwischen 20 und 600 mg/dl.');
+    if (d.act.on && (!d.act.end || d.act.end <= d.time)) return err('Aktivität: das Ende muss nach dem Essbeginn liegen.');
     d.items.forEach(i => delete i.raw);
-    const { kinds, bzIn, actIn, editing, ...meal } = d;
+    const { editing, bzBefore, bolusMode, act, moreOpen, kinds, bzIn, actIn, ...meal } = d;
+    if (bolusMode === 'now') meal.bolusTime = localInput(new Date());
+    if (bolusMode === 'later') { meal.bolusTime = ''; meal.bolusPending = true; } else delete meal.bolusPending;
     try {
-      if (K.meal) await db.put('meals', meal);
-      if (K.bz) await db.put('glucose', { id: uid(), value: bzv, time: d.time, source: bzIn.source, note: '' });
-      if (K.act) await db.put('activity', { id: uid(), kind: actIn.kind, intensity: actIn.intensity, start: d.time, end: actIn.end, note: '' });
+      await db.put('meals', meal);
+      if (bzv !== null && d.bzBefore.trim()) await db.put('glucose', { id: uid(), value: bzv, time: d.time, source: 'Sensor', note: '' });
+      if (act.on) await db.put('activity', { id: uid(), kind: act.kind, intensity: act.intensity, start: d.time, end: act.end, note: '' });
     } catch { return err('Speichern fehlgeschlagen. Ist der Speicher voll?'); }
     draft = null; navigator.storage?.persist?.(); go('#heute');
   });
@@ -396,13 +428,12 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-function neu() { draft = newEntry(); location.replace('#erfassen'); }
 const routes = { neu, heute, bz, akt, auswertung, mahlzeiten, detail, erfassen, lebensmittel, lm, scan, daten };
 function render() {
   stopScan?.(); stopScan = null;
   const [name, arg] = location.hash.slice(1).split('/');
   const route = routes[name] ? name : 'heute';
-  if (['heute', 'mahlzeiten', 'daten', 'bz', 'akt'].includes(route)) pickForMeal = false;
+  if (['heute', 'mahlzeiten', 'daten', 'bz', 'akt', 'neu'].includes(route)) pickForMeal = false;
   document.querySelectorAll('#nav a').forEach(a => a.toggleAttribute('aria-current', a.hash === '#' + (['bz', 'akt'].includes(route) ? 'heute' : route === 'auswertung' ? 'mahlzeiten' : route)));
   scrollTo(0, 0);
   routes[route](arg);

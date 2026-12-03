@@ -82,3 +82,46 @@ export function summarize(results) {
   }
   return out;
 }
+
+// ---------- Dokumentation und Spielelemente (belohnt wird Dokumentation, nie der Zuckerwert) ----------
+export const TARGET = 10; // auswertbare Mahlzeiten je Tageszeit
+export function quality(m, glucose) {
+  const ev = evaluate(m, [], glucose, []);
+  const parts = [['Foto', !!m.photo], ['KH gewogen oder Packung', m.certainty !== 'geschätzt'], ['Bolus-Zeitpunkt', !!m.bolusTime], ['Startwert', ev.start !== null], ['Wert 2–4 h danach', ev.after.length > 0]];
+  return { done: parts.filter(p => p[1]).length, total: parts.length, missing: parts.filter(p => !p[1]).map(p => p[0]) };
+}
+const complete = (m, glucose) => { const q = quality(m, glucose); return !q.missing.some(x => x !== 'Foto' && x !== 'KH gewogen oder Packung'); };
+export function streaks(meals, glucose, now = new Date()) {
+  const sorted = [...meals].sort((a, b) => b.time.localeCompare(a.time));
+  let punctual = 0;
+  for (const m of sorted) {
+    if (!m.bolusTime) { if (m.bolusPending && minutes(m.time, now) < 180) continue; break; }
+    const g = minutes(m.time, m.bolusTime);
+    if (g < -RULES.bolusBefore || g > RULES.bolusAfter) break;
+    punctual++;
+  }
+  const byDay = {};
+  for (const m of meals) (byDay[m.time.slice(0, 10)] ||= []).push(m);
+  let days = 0;
+  const d = new Date(now);
+  const key = x => dayKey(x);
+  const ok = k => byDay[k] && byDay[k].every(m => complete(m, glucose));
+  if (!ok(key(d))) d.setDate(d.getDate() - 1); // heute zählt erst, wenn vollständig
+  while (ok(key(d))) { days++; d.setDate(d.getDate() - 1); }
+  return { punctual, days };
+}
+export function progress(meals, glucose, acts) {
+  const out = {};
+  for (const t of ['Frühstück', 'Mittag', 'Abend']) out[t] = meals.filter(m => m.type === t && evaluate(m, meals, glucose, acts).ok).length;
+  return out;
+}
+export function reminders(meals, glucose, now = new Date()) {
+  const out = [];
+  for (const m of meals) {
+    const age = minutes(m.time, now);
+    if (age < 0 || age > 24 * 60) continue;
+    if (!m.bolusTime && m.bolusPending) out.push({ kind: 'bolus', m });
+    else if (age >= RULES.from && age <= RULES.to + 120 && !evaluate(m, [], glucose, []).after.length) out.push({ kind: 'nach', m });
+  }
+  return out;
+}

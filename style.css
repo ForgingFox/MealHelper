@@ -33,3 +33,15 @@ nav a.plus span{width:60px;height:60px;margin-top:-26px;border-radius:50%;backgr
 svg .ax{font-size:11px;fill:#6b6b6b}svg .mk{font-size:11px}
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:#4B5D57}.legend i{display:inline-block;width:16px;height:3px;margin-right:5px;vertical-align:middle}.legend i.dash{border-top:3px dashed #f47230;height:0}
 .meal .right{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}.meal .thumb{width:56px;height:56px}.big{white-space:nowrap}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tile{display:flex;align-items:center;justify-content:center;gap:4px;border-radius:12px;flex-direction:column;min-height:96px;font-weight:600;background:#E4EEEB;border:0;color:#0A4F44;text-decoration:none}.tile.main{background:#0F6B5C;color:#fff}.tile .ico{font-size:26px}
+.recent{justify-content:space-between;width:100%;text-align:left}
+.hero{display:flex;align-items:baseline;gap:10px}.hero-num{font-size:44px;font-weight:700;line-height:1.1}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border:1px solid #6F8A82;border-radius:12px;overflow:hidden}.seg button{border:0;border-radius:0;font-size:14px}.seg button+button{border-left:1px solid #6F8A82}
+.item{border-bottom:1px solid #DCE5E2;padding-bottom:8px;display:flex;flex-direction:column;gap:6px}
+label.line{flex-direction:row;align-items:center;justify-content:space-between}label.line input{width:120px}
+.more{background:#fff;border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px}.more summary{cursor:pointer;color:#0F6B5C;font-weight:600;min-height:32px}.more[open]{display:flex}.more>*+*{margin-top:8px}
+label.check{flex-direction:row;align-items:center;gap:8px;color:#14231F;font-size:16px}label.check input{width:22px;min-height:22px}
+.remind{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#FBF0D9;color:#5C3D00;border-radius:12px;padding:12px;text-decoration:none}
+.stat{display:flex;flex-direction:column;background:#F3F5F4;border-radius:12px;padding:8px 10px}.stat strong{font-size:20px}
+.prog .bar{height:8px;background:#E4EEEB;border-radius:4px;overflow:hidden}.prog .bar i{display:block;height:8px;background:#1D9E75}

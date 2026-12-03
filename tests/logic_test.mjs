@@ -1,0 +1,17 @@
+import { evaluate, summarize } from './logic.mjs';
+import assert from 'node:assert/strict';
+const meal = (o) => ({ id: 'm', time: '2026-12-03T12:00', items: [], extraKh: '50', certainty: 'gewogen', context: [], glucose: '', bolusTime: '2026-12-03T11:50', followUps: [], ...o });
+const bz = [{ time: '2026-12-03T11:50', value: 110, source: 'Sensor' }, { time: '2026-12-03T14:30', value: 150, source: 'Sensor' }, { time: '2026-12-03T15:30', value: 120, source: 'Sensor' }];
+let r = evaluate(meal(), [], bz, []);
+assert.deepEqual(r.reasons, []); assert.equal(r.group, 'vor'); assert.equal(r.delta, 10); assert.equal(r.provisional, true); assert.equal(r.weight, 1);
+assert.equal(evaluate(meal(), [], bz.map(g => ({ ...g, source: 'Import' })), []).provisional, false);
+assert.equal(evaluate(meal({ bolusTime: '2026-12-03T12:15' }), [], bz, []).group, 'vor');
+r = evaluate(meal({ bolusTime: '2026-12-03T13:40' }), [], bz, []); assert.equal(r.ok, true); assert.equal(r.group, 'nach');
+r = evaluate(meal({ bolusTime: '2026-12-03T11:40' }), [], bz, []); assert.deepEqual(r.reasons, ['Bolus 20 min vor dem Essen']);
+r = evaluate(meal({ certainty: 'geschätzt' }), [], bz, []); assert.equal(r.ok, true); assert.equal(r.weight, 0.5);
+r = evaluate(meal({ glucose: '165' }), [], bz, []); assert.deepEqual(r.reasons, ['Startwert 165 mg/dl außerhalb 80–160']);
+const acts = [{ kind: 'Arbeit', intensity: 'mittel', start: '2026-12-03T08:00', end: '2026-12-03T17:00' }, { kind: 'Sport', intensity: 'stark', start: '2026-12-03T13:00', end: '2026-12-03T13:30' }, { kind: 'Stress', intensity: 'niedrig', start: '2026-12-03T11:30', end: '2026-12-03T11:45' }, { kind: 'leicht aktiv', intensity: 'hoch', start: '2026-12-03T20:00', end: '2026-12-03T21:00' }];
+assert.deepEqual(evaluate(meal(), [], bz, acts).reasons, ['Sport (hoch)', 'Stress (niedrig)']);
+const s = summarize([{ ev: { group: 'vor', delta: 10, weight: 1, provisional: true } }, { ev: { group: 'vor', delta: 40, weight: 0.5, provisional: false } }, { ev: { group: 'nach', delta: 60, weight: 1, provisional: true } }]);
+assert.equal(s.vor.n, 2); assert.equal(s.vor.final, 1); assert.equal(s.vor.mean, 20); assert.equal(s.nach.mean, 60);
+console.log('LOGIK OK');
