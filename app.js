@@ -1,5 +1,6 @@
 import { num, fmt, itemKh, mealKh, ke, dayKey, localInput, fromOFF, evaluate, minutes, gapText, RULES, GROUPS, summarize, actKind, actLevel, quality, streaks, progress, reminders, TARGET } from './logic.js';
 import * as db from './db.js';
+import * as push from './push.js';
 import { series, deltaSeries, medianCurve, deltaChip, sparkline, mealCurve, overlay } from './charts.js';
 
 const view = document.getElementById('view');
@@ -120,6 +121,7 @@ async function bz(id) {
     if (v === null || !Number.isInteger(v) || v < 20 || v > 600) return $('#err').textContent = 'Bitte einen ganzen Wert zwischen 20 und 600 mg/dl eingeben.';
     if (!$('#time').value) return $('#err').textContent = 'Bitte einen Zeitpunkt angeben.';
     await db.put('glucose', { ...g, value: v, time: $('#time').value, note: $('#note').value.trim() });
+    for (const m of await db.all('meals')) { const d = minutes(m.time, $('#time').value); if (d >= RULES.from - 30 && d <= RULES.to) push.cancel(`nach:${m.id}`); }
     go('#heute');
   });
 }
@@ -187,12 +189,12 @@ async function detail(id) {
     m.followUps.push({ kind: $('#fuKind').value, amount, time: $('#fuTime').value }); await db.put('meals', m); detail(id);
   });
   on('[data-fudel]', 'click', async (e, el) => { m.followUps.splice(el.dataset.fudel, 1); await db.put('meals', m); detail(id); });
-  const setBolus = async t => { m.bolusTime = t; delete m.bolusPending; await db.put('meals', m); detail(id); };
+  const setBolus = async t => { m.bolusTime = t; delete m.bolusPending; await db.put('meals', m); push.cancel(`bolus:${m.id}`); detail(id); };
   on('#bolusNowD', 'click', () => setBolus(localInput(new Date())));
   on('#bolusAtSave', 'click', () => $('#bolusAt').value && setBolus($('#bolusAt').value));
   on('#again', 'click', () => { draft = newMeal(m); go('#erfassen'); });
   on('#edit', 'click', () => { draft = prep(structuredClone(m), true); go('#erfassen'); });
-  on('#del', 'click', async () => { if (confirm('Diese Mahlzeit löschen?')) { await db.del('meals', id); go('#heute'); } });
+  on('#del', 'click', async () => { if (confirm('Diese Mahlzeit löschen?')) { await db.del('meals', id); push.forgetMeal(id); go('#heute'); } });
 }
 
 const ring = (done, total) => { const c = 2 * Math.PI * 15, f = done / total; return `<svg class="ring" viewBox="0 0 40 40" width="40" height="40" role="img" aria-label="${done} von ${total}"><circle cx="20" cy="20" r="15" fill="none" stroke="#DCE5E2" stroke-width="5"/><circle cx="20" cy="20" r="15" fill="none" stroke="#0F6B5C" stroke-width="5" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 20 20)" stroke-linecap="round"/><text x="20" y="24" text-anchor="middle" font-size="11" fill="#14231F">${done}/${total}</text></svg>`; };
@@ -282,6 +284,7 @@ function erfassen() {
     if (bolusMode === 'later') { meal.bolusTime = ''; meal.bolusPending = true; } else delete meal.bolusPending;
     try {
       await db.put('meals', meal);
+      push.planMeal(meal);
       if (bzv !== null && d.bzBefore.trim()) await db.put('glucose', { id: uid(), value: bzv, time: d.time, source: 'Sensor', note: '' });
       if (act.on) await db.put('activity', { id: uid(), kind: act.kind, intensity: act.intensity, start: d.time, end: act.end, note: '' });
     } catch { return err('Speichern fehlgeschlagen. Ist der Speicher voll?'); }
@@ -389,9 +392,11 @@ async function scan() {
 async function daten() {
   const meals = await db.all('meals'), foods = await db.all('foods'), glucose = await db.all('glucose'), activity = await db.all('activity');
   view.innerHTML = `<h1>Daten</h1><div class="card"><div>${meals.length} Mahlzeiten · ${foods.length} Lebensmittel · ${glucose.length} Zuckerwerte · ${activity.length} Aktivitäten</div><div class="muted">Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.</div></div>
+    <div class="card"><strong>Erinnerungen aufs iPhone</strong><div id="pushState" class="muted">Wird geprüft …</div><div id="pushBtns"></div></div>
     <button class="primary" id="export">Sicherung herunterladen</button>
     <div class="btn filebtn">Sicherung einlesen<input type="file" id="import" accept=".json,application/json" aria-label="Sicherung einlesen"></div>
     <div id="msg" role="status"></div><p class="muted">Produktdaten: Open Food Facts (ODbL). Diese App dokumentiert nur und berechnet keine Insulindosis.</p>`;
+  pushCard();
   on('#export', 'click', () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'mahlzeiten', version: 3, meals, foods, glucose, activity })], { type: 'application/json' }));
@@ -414,6 +419,22 @@ async function daten() {
       await daten(); $('#msg').textContent = 'Sicherung eingelesen.';
     } catch { $('#msg').textContent = 'Diese Datei ist keine gültige Sicherung.'; }
   });
+}
+
+async function pushCard() {
+  const st = $('#pushState'), bt = $('#pushBtns'); if (!st) return;
+  const set = (t, html = '') => { st.textContent = t; bt.innerHTML = html; };
+  if (!push.supported()) return set('Dieses Gerät oder dieser Browser unterstützt keine Mitteilungen.');
+  if (!push.standalone()) return set('Mitteilungen gehen nur in der App vom Home-Bildschirm. In Safari: Teilen > Zum Home-Bildschirm, dann von dort öffnen.');
+  if (!(await push.server())) return set('Der Push-Server ist noch nicht eingerichtet.');
+  if (push.active()) {
+    set(`An: Erinnerung ${push.BOLUS_AFTER} min nach „Bolus kommt noch“ und ${push.CHECK_AFTER / 60} h nach dem Essen für den Zuckerwert.`, '<div class="two"><button id="pushTest">Test senden</button><button id="pushOff">Ausschalten</button></div>');
+    on('#pushTest', 'click', async () => { st.textContent = (await push.schedule('test', Date.now(), 'MealHelper', 'Erinnerungen funktionieren.')) ? 'Test verschickt, kommt in wenigen Sekunden.' : 'Test fehlgeschlagen. Bitte Internetverbindung prüfen.'; });
+    on('#pushOff', 'click', async () => { await push.disable(); pushCard(); });
+  } else {
+    set('Aus. Bei „Bolus kommt noch“ und 2 h nach dem Essen erinnert dich die App, auch wenn sie geschlossen ist.', '<button class="primary" id="pushOn">Erinnerungen einschalten</button>');
+    on('#pushOn', 'click', async () => { try { await push.enable(); pushCard(); } catch (e) { set(e.message || 'Einschalten fehlgeschlagen.'); } });
+  }
 }
 
 // Fotos verkleinern, damit der Speicher reicht

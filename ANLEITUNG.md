@@ -1,4 +1,4 @@
-# Mahlzeiten-Tagebuch (Testversion 7)
+# Mahlzeiten-Tagebuch (Testversion 8)
 
 ## Online stellen (einmalig), z. B. mit GitHub Pages
 1. Auf github.com ein Konto und ein neues, öffentliches Repository anlegen.
@@ -23,3 +23,8 @@ Reiter "Daten" > "Sicherung herunterladen", regelmäßig und vor jedem Update.
 - Die App dokumentiert nur. Sie berechnet keine Insulindosis.
 - Gescannte Werte immer mit der Packung vergleichen.
 - Der Barcode-Scan lädt bei Bedarf eine Bibliothek von jsDelivr (barcode-detector, Version 3).
+
+## Erinnerungen (Push)
+Der Push-Server liegt im Ordner `push-server/` und wird bei jeder Änderung dort automatisch über GitHub Actions zu Cloudflare hochgeladen (Secrets `CLOUDFLARE_API_TOKEN` und `CLOUDFLARE_ACCOUNT_ID`). Die Adresse des Servers schreibt die Action in `push-config.json`.
+Einschalten in der App unter "Daten" > "Erinnerungen einschalten" (nur in der App vom Home-Bildschirm).
+Der Server bekommt nur Zeitpunkt und einen festen Text, keine Mahlzeiten oder Zuckerwerte.
