@@ -1,5 +1,6 @@
 import { num, fmt, itemKh, mealKh, ke, dayKey, localInput, fromOFF, evaluate, minutes, gapText, RULES, GROUPS, summarize, actKind, actLevel } from './logic.js';
 import * as db from './db.js';
+import { series, deltaSeries, medianCurve, deltaChip, sparkline, mealCurve, overlay } from './charts.js';
 
 const view = document.getElementById('view');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -31,11 +32,17 @@ function newEntry(base) {
   const m = newMeal(base);
   return Object.assign(m, { kinds: { meal: true, bz: !base, act: false }, bzIn: { value: '', source: 'Sensor' }, actIn: { kind: 'Sport', intensity: 'mittel', end: localInput(new Date(Date.now() + 3600000)) } });
 }
+const hm = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 const title = m => m.name || m.items.map(i => i.name).join(', ') || m.type;
-const mealRow = m => `<a class="meal" href="#detail/${esc(m.id)}">
+const mealRow = (m, sig = '') => `<a class="meal" href="#detail/${esc(m.id)}">
   ${safePhoto(m.photo) ? `<img class="thumb" src="${safePhoto(m.photo)}" alt="">` : '<span class="thumb"></span>'}
-  <span class="grow"><strong>${esc(title(m))}</strong><br><span class="muted">${esc(m.type)} · ${esc(new Date(m.time).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</span></span>
-  <strong>${fmt(mealKh(m))} g</strong></a>`;
+  <span class="grow"><strong>${esc(title(m))}</strong><br><span class="muted">${esc(m.type)} · ${esc(new Date(m.time).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }))} ${esc(hm(m.time))}</span></span>
+  <span class="right"><strong>${fmt(mealKh(m))} g</strong>${sig}</span></a>`;
+async function loadAll() { const [meals, glucose, acts] = await Promise.all([db.all('meals'), db.all('glucose'), db.all('activity')]); return { meals, glucose, acts }; }
+function signal(m, A) {
+  const ev = evaluate(m, A.meals, A.glucose, A.acts);
+  return `<span class="sig">${sparkline(deltaSeries(m, A.glucose, ev.start))}${deltaChip(ev.delta)}${ev.ok ? '<span class="okmark" title="auswertbar">✓</span>' : ''}</span>`;
+}
 const sortedMeals = async () => (await db.all('meals')).sort((a, b) => b.time.localeCompare(a.time));
 const chips = (group, list, sel) => `<div class="chips">${list.map(v => `<button type="button" data-${group}="${v}" aria-pressed="${Array.isArray(sel) ? sel.includes(v) : sel === v}">${v}</button>`).join('')}</div>`;
 
@@ -45,11 +52,12 @@ const bzRow = g => `<a class="meal" href="#bz/${esc(g.id)}"><span class="thumb b
 
 async function heute() {
   const today = dayKey(new Date());
+  const A = await loadAll();
   const meals = (await sortedMeals()).filter(m => m.time.startsWith(today));
   const bz = (await db.all('glucose')).filter(g => g.time.startsWith(today));
   const acts = (await db.all('activity')).filter(a => a.start.startsWith(today));
   const kh = meals.reduce((s, m) => s + mealKh(m), 0);
-  const line = [...meals.map(m => ({ t: m.time, html: mealRow(m) })), ...bz.map(g => ({ t: g.time, html: bzRow(g) })), ...acts.map(a => ({ t: a.start, html: actRow(a) }))].sort((a, b) => a.t.localeCompare(b.t));
+  const line = [...meals.map(m => ({ t: m.time, html: mealRow(m, signal(m, A)) })), ...bz.map(g => ({ t: g.time, html: bzRow(g) })), ...acts.map(a => ({ t: a.start, html: actRow(a) }))].sort((a, b) => a.t.localeCompare(b.t));
   view.innerHTML = `<div class="muted">${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div><h1>Heute</h1>
     <div class="card"><div class="row"><div><div class="big" id="daykh">${fmt(kh)} g</div><div class="muted">Kohlenhydrate</div></div><div><div class="big">${fmt(ke(kh))}</div><div class="muted">KE</div></div><div><div class="big">${meals.length}</div><div class="muted">Mahlzeiten</div></div></div></div>
     ${line.map(x => x.html).join('') || '<p class="muted">Noch nichts erfasst. Neuer Eintrag über das Plus unten.</p>'}
@@ -57,7 +65,6 @@ async function heute() {
 
 }
 
-const hm = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 const actRow = a => `<a class="meal" href="#akt/${esc(a.id)}"><span class="thumb bz">${esc(actKind(a.kind).slice(0, 2))}</span>
   <span class="grow"><strong>${esc(actKind(a.kind))} · ${esc(actLevel(a.intensity))}</strong><br><span class="muted">${esc(hm(a.start))}–${esc(hm(a.end))}${a.note ? ' · ' + esc(a.note) : ''}</span></span></a>`;
 
@@ -106,35 +113,47 @@ async function bz(id) {
 }
 
 async function mahlzeiten() {
-  const meals = await sortedMeals();
+  const meals = await sortedMeals(), A = await loadAll();
   view.innerHTML = `<h1>Mahlzeiten</h1><a class="btn" href="#auswertung">Auswertung KE-Faktor</a><input type="search" id="q" placeholder="Gericht suchen" aria-label="Mahlzeiten suchen"><div id="list" class="card"></div>`;
-  const draw = () => { const q = $('#q').value.toLowerCase(); $('#list').innerHTML = meals.filter(m => (title(m) + ' ' + m.note).toLowerCase().includes(q)).map(mealRow).join('') || '<p class="muted">Nichts gefunden.</p>'; };
+  const draw = () => { const q = $('#q').value.toLowerCase(); $('#list').innerHTML = meals.filter(m => (title(m) + ' ' + m.note).toLowerCase().includes(q)).map(m => mealRow(m, signal(m, A))).join('') || '<p class="muted">Nichts gefunden.</p>'; };
   on('#q', 'input', draw); draw();
 }
 
 const reasonKind = x => x.startsWith('Bolus ') && x.includes('vor dem Essen') ? 'Bolus zu früh' : x.includes('nachgegessen') ? 'KH nachgegessen' : x.startsWith('Korrektur') ? 'Korrektur' : x.startsWith('Startwert') && x !== 'Startwert fehlt' ? 'Startwert außerhalb des Bereichs' : x.startsWith('Weitere Mahlzeit') ? 'Weitere Mahlzeit' : x.replace(/ \(.*\)$/, '');
 async function auswertung() {
-  const meals = await db.all('meals'), glucose = await db.all('glucose'), acts = await db.all('activity');
-  const res = meals.map(m => ({ m, ev: evaluate(m, meals, glucose, acts) }));
+  const { meals, glucose, acts } = await loadAll();
+  const all = meals.map(m => ({ m, ev: evaluate(m, meals, glucose, acts) }));
+  const res = all.filter(r => (filt.type === 'Alle' || r.m.type === filt.type) && title(r.m).toLowerCase().includes(filt.q.toLowerCase()));
   const sum = summarize(res);
+  const STYLE = { vor: ['#257de0', ''], nach: ['#f47230', '7 4'] };
+  const groups = Object.keys(GROUPS).map(k => { const curves = sum[k].items.map(r => deltaSeries(r.m, glucose, r.ev.start)).filter(c => c.length > 1); return { k, curves, median: medianCurve(curves), color: STYLE[k][0], dash: STYLE[k][1] }; });
   const sign = v => v === null ? '–' : `${v > 0 ? '+' : ''}${fmt(v)} mg/dl`;
   view.innerHTML = `<a href="#mahlzeiten">‹ Zurück</a><h1>Auswertung</h1>
-    <p class="muted">Differenz = letzter Wert 2–4 h nach dem Essen minus Startwert. Nahe 0 heißt: Faktor passt für diese Mahlzeiten. Geschätzte KH zählen halb.</p>
+    ${chips('ftype', ['Alle', ...TYPES], filt.type)}<input type="search" id="fq" value="${esc(filt.q)}" placeholder="Gericht filtern" aria-label="Gericht filtern">
+    <div class="card"><strong>Abstand zum Startwert</strong>${groups.some(g => g.curves.length) ? overlay(groups) : '<p class="muted">Noch keine auswertbaren Mahlzeiten mit Verlauf.</p>'}
+      <div class="legend"><span><i style="background:#257de0"></i>Bolus vor dem Essen (${groups[0].curves.length})</span><span><i class="dash"></i>Bolus nach dem Essen (${groups[1].curves.length})</span></div>
+      <div class="muted">Dicke Linie = typischer Verlauf. Grünes Feld = Ziel: nach 2–4 h höchstens ±20 mg/dl vom Start. Darüber: Faktor eher zu schwach, darunter: eher zu stark.</div></div>
+    <p class="muted">Differenz = letzter Wert 2–4 h nach dem Essen minus Startwert. Geschätzte KH zählen halb.</p>
     ${Object.entries(GROUPS).map(([k, label]) => `<div class="card"><strong>${label}</strong>
       <div class="row"><span>${sum[k].n} Mahlzeiten (${sum[k].final} endgültig)</span><span class="big">${sign(sum[k].mean)}</span></div>
       ${sum[k].items.sort((a, b) => b.m.time.localeCompare(a.m.time)).map(r => `<a class="row" href="#detail/${esc(r.m.id)}" style="text-decoration:none;color:inherit"><span>${esc(new Date(r.m.time).toLocaleDateString('de-DE'))} · ${esc(title(r.m))}${r.ev.weight < 1 ? ' (geschätzt)' : ''}</span><span>${sign(r.ev.delta)}</span></a>`).join('')}</div>`).join('')}
     <div class="card"><strong>Nicht auswertbar: ${res.filter(r => !r.ev.ok).length}</strong><div class="muted">Häufigste Gründe: ${esc(Object.entries(res.filter(r => !r.ev.ok).flatMap(r => r.ev.reasons.map(reasonKind)).reduce((o, x) => (o[x] = (o[x] || 0) + 1, o), {})).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([x, n]) => `${x} (${n})`).join(', ') || '–')}</div></div>
     <p class="muted">Nur ein Hinweis zur Besprechung mit dem Diabetesteam, keine Therapieempfehlung.</p>`;
+  on('[data-ftype]', 'click', (e, el) => { filt.type = el.dataset.ftype; auswertung(); });
+  on('#fq', 'change', e => { filt.q = e.target.value; auswertung(); });
 }
+const filt = { type: 'Alle', q: '' };
 
 async function detail(id) {
   const m = await db.get('meals', id);
   if (!m) return go('#heute');
   m.followUps ||= [];
-  const ev = evaluate(m, await db.all('meals'), await db.all('glucose'), await db.all('activity'));
+  const A = await loadAll();
+  const ev = evaluate(m, A.meals, A.glucose, A.acts);
   const kh = mealKh(m);
   view.innerHTML = `<a href="#heute">‹ Zurück</a>${safePhoto(m.photo) ? `<img class="photo" src="${safePhoto(m.photo)}" alt="Foto der Mahlzeit">` : ''}
     <h1>${esc(title(m))}</h1><div class="muted">${esc(m.type)} · ${esc(new Date(m.time).toLocaleString('de-DE'))}</div>
+    <div class="card"><div class="row"><strong>Verlauf</strong>${deltaChip(ev.delta)}</div>${mealCurve(m, series(m, A.glucose), ev.gap, A.acts.filter(a => minutes(m.time, a.end) >= -30 && minutes(m.time, a.start) <= 240))}</div>
     <div class="card"><div class="big">${fmt(kh)} g KH · ${fmt(ke(kh))} KE</div>
     ${m.items.map(i => `<div class="row"><span>${esc(i.name)}<br><span class="muted">${fmt(i.amount)} ${i.mode === 'portion' ? '× ' + esc(i.portion.name) : 'g'}</span></span><span>${fmt(itemKh(i))} g</span></div>`).join('')}
     ${num(m.extraKh) ? `<div class="row"><span>Zusätzliche KH</span><span>${fmt(num(m.extraKh))} g</span></div>` : ''}</div>

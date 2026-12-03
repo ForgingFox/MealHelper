@@ -1,4 +1,4 @@
-# Mahlzeiten-Tagebuch (Testversion 5)
+# Mahlzeiten-Tagebuch (Testversion 6)
 
 ## Online stellen (einmalig), z. B. mit GitHub Pages
 1. Auf github.com ein Konto und ein neues, öffentliches Repository anlegen.

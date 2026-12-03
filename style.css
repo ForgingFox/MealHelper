@@ -27,3 +27,9 @@ nav a[aria-current]{color:#0F6B5C;font-weight:700}
 .thumb.bz{display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;background:#E4EEEB;color:#0A4F44}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.three .primary{padding:8px 4px;font-size:15px}
 nav a.plus span{width:60px;height:60px;margin-top:-26px;border-radius:50%;background:#0F6B5C;color:#fff;font-size:34px;font-weight:300;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(15,107,92,.35)}
+.sig{display:flex;align-items:center;gap:6px;flex:none}.spark{display:block}
+.chip{font-size:13px;font-weight:600;padding:2px 7px;border-radius:8px}.chip.good{background:#E4F3E6;color:#1F6B2A}.chip.mid{background:#FBF0D9;color:#7A5200}.chip.bad{background:#FBE7E7;color:#9B1C1C}
+.okmark{color:#1F6B2A;font-weight:700}
+svg .ax{font-size:11px;fill:#6b6b6b}svg .mk{font-size:11px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:#4B5D57}.legend i{display:inline-block;width:16px;height:3px;margin-right:5px;vertical-align:middle}.legend i.dash{border-top:3px dashed #f47230;height:0}
+.meal .right{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}.meal .thumb{width:56px;height:56px}.big{white-space:nowrap}
