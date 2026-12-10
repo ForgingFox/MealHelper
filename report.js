@@ -11,7 +11,7 @@ const share = (n, total) => total ? n / total * 100 : null;
 // Tendenz in Worten, bewusst als Hinweis formuliert
 export function tendency(delta, n) {
   if (delta === null || !n) return 'keine auswertbaren Mahlzeiten';
-  const t = Math.abs(delta) <= 20 ? 'passt' : delta > 0 ? 'eher zu schwach' : 'eher zu stark';
+  const t = Math.abs(delta) <= RULES.okDelta ? 'passt' : delta > 0 ? 'eher zu schwach' : 'eher zu stark';
   return n < 5 ? `${t} (wenige Daten)` : t;
 }
 

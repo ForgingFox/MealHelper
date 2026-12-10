@@ -2,6 +2,7 @@ import { num, fmt, itemKh, mealKh, ke, dayKey, localInput, fromOFF, evaluate, mi
 import * as db from './db.js';
 import * as push from './push.js';
 import { buildReport, mealsCsv, valuesCsv, TIR } from './report.js';
+import { reportPdf } from './report-pdf.js';
 import { series, deltaSeries, medianCurve, deltaChip, sparkline, mealCurve, overlay } from './charts.js';
 
 const view = document.getElementById('view');
@@ -147,7 +148,7 @@ async function auswertung() {
     ${chips('ftype', ['Alle', ...TYPES], filt.type)}<input type="search" id="fq" value="${esc(filt.q)}" placeholder="Gericht filtern" aria-label="Gericht filtern">
     <div class="card"><strong>Abstand zum Startwert</strong>${groups.some(g => g.curves.length) ? overlay(groups) : '<p class="muted">Noch keine auswertbaren Mahlzeiten mit Verlauf.</p>'}
       <div class="legend"><span><i style="background:#257de0"></i>Bolus vor dem Essen (${groups[0].curves.length})</span><span><i class="dash"></i>Bolus nach dem Essen (${groups[1].curves.length})</span></div>
-      <div class="muted">Dicke Linie = typischer Verlauf. Grünes Feld = Ziel: nach 2–4 h höchstens ±20 mg/dl vom Start. Darüber: Faktor eher zu schwach, darunter: eher zu stark.</div></div>
+      <div class="muted">Dicke Linie = typischer Verlauf. Grünes Feld = Ziel: nach 2–4 h höchstens ±${RULES.okDelta} mg/dl vom Start. Darüber: Faktor eher zu schwach, darunter: eher zu stark.</div></div>
     <p class="muted">Differenz = letzter Wert 2–4 h nach dem Essen minus Startwert. Geschätzte KH zählen halb.</p>
     ${Object.entries(GROUPS).map(([k, label]) => `<div class="card"><strong>${label}</strong>
       <div class="row"><span>${sum[k].n} Mahlzeiten (${sum[k].final} endgültig)</span><span class="big">${sign(sum[k].mean)}</span></div>
@@ -477,9 +478,10 @@ async function bericht() {
       <div class="seg"><button type="button" data-rfull="0" aria-pressed="${!rOpt.full}">Kurz (Diabetesteam)</button><button type="button" data-rfull="1" aria-pressed="${rOpt.full}">Ausführlich</button></div>
       ${rOpt.full ? `<label class="check"><input type="checkbox" id="rPhotos" ${rOpt.photos ? 'checked' : ''}> Fotos in der Mahlzeitenliste</label>` : ''}
       <div class="error" id="rErr" role="alert"></div>
-      <button class="primary" id="rPrint">Als PDF sichern oder drucken</button>
+      <button class="primary" id="rPdf">PDF erstellen</button>
+      <div id="rPdfOut" class="stack"></div>
       <div class="two"><button id="rCsvMeals">Mahlzeiten als CSV</button><button id="rCsvValues">Zucker und Aktivitäten als CSV</button></div>
-      <p class="muted">PDF: im Druckmenü auf das Teilen-Symbol tippen, dann „In Dateien sichern“ oder direkt versenden.</p>
+      <p class="muted">Das PDF lässt sich über „Teilen“ in Dateien sichern, per Mail oder Messenger versenden oder drucken.</p>
     </div>
     <article class="report">
       <header class="rhead"><h1>MealHelper · ${rOpt.full ? 'Ausführlicher Bericht' : 'Bericht'}</h1>
@@ -503,7 +505,7 @@ async function bericht() {
         <tr><th>Mittlerer Abstand</th><td>${B.meanGap === null ? '–' : esc(gapText(Math.round(B.meanGap)))}</td></tr>
         ${B.groups.map(x => `<tr><th>Differenz nach 2–4 h: ${x.label}</th><td>${x.n ? `${sign(x.delta)} mg/dl (${x.n} Mahlzeiten)` : '–'}</td></tr>`).join('')}</table></section>
       <div class="rfactor"><h2 class="rh2">KE-Faktor nach Tageszeit</h2>
-      <p class="muted">Differenz = letzter Wert 2–4 h nach dem Essen minus Startwert. Ziel: höchstens ±20 mg/dl. Darüber: Faktor eher zu schwach, darunter: eher zu stark. Geschätzte KH zählen halb. Linien im Diagramm: blau = Bolus vor/zum Essen, orange gestrichelt = Bolus danach.</p>
+      <p class="muted">Differenz = letzter Wert 2–4 h nach dem Essen minus Startwert. Ziel: höchstens ±${RULES.okDelta} mg/dl. Darüber: Faktor eher zu schwach, darunter: eher zu stark. Geschätzte KH zählen halb. Linien im Diagramm: blau = Bolus vor/zum Essen, orange gestrichelt = Bolus danach.</p>
       ${R.factor.map(factorCard).join('')}</div>
       ${rOpt.full ? `<section class="rsec rlist"><h2>Alle Mahlzeiten</h2><table class="grid small"><tr>${rOpt.photos ? '<th></th>' : ''}<th>Datum</th><th>Mahlzeit</th><th>KH</th><th>Bolus</th><th>Start</th><th>2–4 h</th><th>Diff.</th><th>Auswertbar</th></tr>
         ${R.rows.map(({ m, kh, ev }) => `<tr>${rOpt.photos ? `<td>${photo(m)}</td>` : ''}<td>${esc(m.time.slice(8, 10) + '.' + m.time.slice(5, 7) + '. ' + m.time.slice(11, 16))}</td><td>${esc(title(m))}<br><span class="muted">${esc(m.type)} · ${esc(m.certainty)}</span></td><td>${fmt(kh)} g</td><td>${ev.gap === null ? (m.bolusPending ? 'offen' : '–') : (ev.gap > 0 ? '+' : '') + ev.gap + ' min'}${num(m.bolusUnits) !== null ? `<br>${fmt(num(m.bolusUnits))} IE` : ''}</td><td>${ev.start ?? '–'}</td><td>${ev.after.length ? ev.after.at(-1).value : '–'}</td><td>${sign(ev.delta)}</td><td>${ev.ok ? 'ja' + (ev.group === 'nach' ? ' (Bolus danach)' : '') : esc(ev.reasons.join(', '))}</td></tr>`).join('')}</table></section>` : ''}
@@ -512,7 +514,20 @@ async function bericht() {
   on('#rFrom', 'change', reload); on('#rTo', 'change', reload);
   on('[data-rfull]', 'click', (e, el) => { rOpt.full = el.dataset.rfull === '1'; bericht(); });
   on('#rPhotos', 'change', e => { rOpt.photos = e.target.checked; bericht(); });
-  on('#rPrint', 'click', () => window.print());
+  on('#rPdf', 'click', () => {
+    const out = $('#rPdfOut');
+    try {
+      const ctx = document.createElement('canvas').getContext('2d');
+      const measure = (t, size, bold) => { ctx.font = `${bold ? 'bold ' : ''}${size}px Helvetica, Arial, sans-serif`; return ctx.measureText(t).width; };
+      const bytes = reportPdf(R, all, { full: rOpt.full, photos: rOpt.full && rOpt.photos, measure });
+      const name = `mealhelper-bericht-${R.from}-bis-${R.to}.pdf`;
+      const file = new File([bytes], name, { type: 'application/pdf' });
+      const url = URL.createObjectURL(file);
+      const canShare = navigator.canShare?.({ files: [file] });
+      out.innerHTML = `${canShare ? '<button class="primary" id="rShare">PDF teilen oder sichern</button>' : ''}<a class="btn" id="rDl" href="${url}" download="${esc(name)}">PDF herunterladen</a><div class="muted">${esc(name)} · ${Math.round(bytes.length / 1024)} KB</div>`;
+      on('#rShare', 'click', async () => { try { await navigator.share({ files: [file], title: 'MealHelper Bericht' }); } catch (e) { if (e.name !== 'AbortError') $('#rErr').textContent = 'Teilen nicht möglich. Bitte „PDF herunterladen“ verwenden.'; } });
+    } catch (e) { out.textContent = ''; $('#rErr').textContent = 'Das PDF konnte nicht erstellt werden.'; console.error(e); }
+  });
   const fname = k => `mealhelper-${k}-${R.from}-bis-${R.to}.csv`;
   on('#rCsvMeals', 'click', () => download(fname('mahlzeiten'), mealsCsv(R), 'text/csv;charset=utf-8'));
   on('#rCsvValues', 'click', () => download(fname('werte'), valuesCsv(R), 'text/csv;charset=utf-8'));

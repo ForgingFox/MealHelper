@@ -33,7 +33,7 @@ export function medianCurve(curves, step = 30) {
 // Ergebnis-Kästchen: grün bis ±20, gelb bis ±50, sonst rot; immer mit Zahl
 export function deltaChip(delta) {
   if (delta === null || delta === undefined) return '';
-  const a = Math.abs(delta), cls = a <= 20 ? 'good' : a <= 50 ? 'mid' : 'bad';
+  const a = Math.abs(delta), cls = a <= RULES.okDelta ? 'good' : a <= 50 ? 'mid' : 'bad';
   return `<span class="chip ${cls}">${delta > 0 ? '+' : ''}${fmt(delta)}</span>`;
 }
 
@@ -80,7 +80,7 @@ export function overlay(groups) {
   let s = `<svg viewBox="0 0 330 206" width="100%" role="img" aria-label="Mehrere Mahlzeiten als Abstand zum Startwert">`;
   for (const v of [lo, 0, hi]) s += `<line x1="${X0}" y1="${yt(v)}" x2="${X1}" y2="${yt(v)}" stroke="${v === 0 ? '#c2c2c2' : '#e7e7e7'}"/><text x="${X0 - 5}" y="${yt(v) + 4}" class="ax" text-anchor="end">${v > 0 ? '+' : ''}${v}</text>`;
   s += [0, 60, 120, 180, 240].map(t => `<text x="${xt(t)}" y="200" class="ax" text-anchor="middle">${t ? t / 60 + ' h' : '0'}</text>`).join('');
-  s += `<rect x="${xt(RULES.from)}" y="${yt(20)}" width="${xt(RULES.to) - xt(RULES.from)}" height="${r1(yt(-20) - yt(20))}" fill="#1D9E75" opacity="0.12"/>`;
+  s += `<rect x="${xt(RULES.from)}" y="${yt(RULES.okDelta)}" width="${xt(RULES.to) - xt(RULES.from)}" height="${r1(yt(-RULES.okDelta) - yt(RULES.okDelta))}" fill="#1D9E75" opacity="0.12"/>`;
   const line = (pts, color, w, dash, op) => pts.length < 2 ? '' : `<polyline points="${pts.map(p => `${xt(p.min)},${yt(p.d)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="${w}" ${dash ? `stroke-dasharray="${dash}"` : ''} opacity="${op}" stroke-linejoin="round" stroke-linecap="round"/>`;
   for (const g of groups) s += g.curves.map(c => line(c, g.color, 1, '', 0.4)).join('');
   for (const g of groups) { s += line(g.median, g.color, 3, g.dash, 1); const end = g.median.at(-1); if (end && g.median.length > 1) s += `<text x="${xt(end.min) + 3}" y="${yt(end.d) + 4}" class="mk" fill="${g.color}">${end.d > 0 ? '+' : ''}${Math.round(end.d)}</text>`; }

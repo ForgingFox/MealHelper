@@ -32,7 +32,7 @@ export function fromOFF(code, p) {
 // ---------- Prüfung: taugt eine Mahlzeit für die Bewertung des KE-Faktors? ----------
 export const minutes = (a, b) => Math.round((new Date(b) - new Date(a)) / 60000);
 // Mit dem Nutzer abgestimmte Werte (03.12.2026)
-export const RULES = { bolusBefore: 15, bolusAfter: 15, startWindow: 30, from: 120, to: 240, otherMeal: 180, actBefore: 60, low: 80, high: 160 };
+export const RULES = { okDelta: 20, bolusBefore: 15, bolusAfter: 15, startWindow: 30, from: 120, to: 240, otherMeal: 180, actBefore: 60, low: 80, high: 160 };
 export const gapText = g => g === null ? '' : g === 0 ? 'Bolus zum Essen' : g < 0 ? `Bolus ${-g} min vor dem Essen` : `Bolus ${g} min nach dem Essen`;
 // Alte Einträge auf die neuen Bezeichnungen abbilden
 export const actKind = k => ({ 'leicht aktiv': 'Leichte Aktivität' }[k] || k);
